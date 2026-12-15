@@ -3,12 +3,17 @@ import time
 from usda import search_food
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 from pydantic import BaseModel
 from enum import StrEnum
 from datetime import datetime
 
 load_dotenv()
-client = genai.Client()
+client = genai.Client(
+    http_options=types.HttpOptions(
+        retry_options=types.HttpRetryOptions(attempts=1),
+    )
+)
 
 class Food(BaseModel):
     name: str
@@ -57,6 +62,7 @@ TEXT_PROMPT = (
 
 
 MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
+MODEL_TIMEOUT_SECONDS = 45.0
 
 
 
@@ -83,7 +89,7 @@ def identify_food(image_bytes: bytes, mime_type: str) -> list[Food]:
     image = [
         {
             "type": "image",
-            "data": base64.b64decode(image_bytes).decode("utf-8"),
+            "data": base64.b64encode(image_bytes).decode("utf-8"),
             "mime_type": mime_type,
         },
     ]
@@ -106,7 +112,8 @@ def ask_gemini(input, prompt) -> list[Food]:
                     "type": "text",
                     "mime_type": "application/json",
                     "schema": FoodList.model_json_schema(),
-                },   
+                },
+                timeout=MODEL_TIMEOUT_SECONDS,
             )
             return FoodList.model_validate_json(interaction.output_text).items
         except Exception as e:

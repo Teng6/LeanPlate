@@ -8,8 +8,9 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from gemini import identify_food, apply_usda, Meal, identify_text
+from gemini import identify_food, apply_usda, Meal, identify_text, Food
 from db import save_meal, store_photo, get_today
+from usda import search_food, scale_food
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -66,6 +67,13 @@ async def upload_photo(file: UploadFile = File(...)):
     await asyncio.gather(*(asyncio.to_thread(apply_usda, food) for food in foods))
     return {"foods": foods}
 
+@app.post("/foods/scale")
+def food_scale(food: Food, new_grams: float):
+    return scale_food(food, new_grams)
+
+@app.get("/foods/search")
+def find_foods(q: str):
+    return { "foods": search_food(q)}
 
 @app.post("/text")
 async def log_text(body: TextInput):
