@@ -4,7 +4,7 @@ import os
 from dotenv import load_dotenv
 load_dotenv()
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -42,6 +42,12 @@ async def read_validated_image(file: UploadFile) -> tuple[bytes, str]:
 
     return image_bytes, file.content_type
 
+@app.post("/cleanup")
+def cleanup(cleanup_key: str | None = Header(default=None)):
+    key = os.getenv("CLEANUP_KEY")
+    if cleanup_key != key:
+        raise HTTPException(status_code=401)
+    return { "deleted": 0}
 
 @app.get("/today")
 def today():
