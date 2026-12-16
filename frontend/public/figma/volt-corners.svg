@@ -1,0 +1,10 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="318" height="350" viewBox="0 0 318 350" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Volt framing corners" clip-path="url(#clip0_0_21)">
+<path id="Vector" d="M2 38V13C2 10.0826 3.15893 7.28473 5.22183 5.22183C7.28473 3.15893 10.0826 2 13 2H38M280 2H305C307.917 2 310.715 3.15893 312.778 5.22183C314.841 7.28473 316 10.0826 316 13V38M316 312V337C316 339.917 314.841 342.715 312.778 344.778C310.715 346.841 307.917 348 305 348H280M38 348H13C10.0826 348 7.28473 346.841 5.22183 344.778C3.15893 342.715 2 339.917 2 337V312" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke="#D8FE01"/>
+</g>
+<defs>
+<clipPath id="clip0_0_21">
+<rect width="318" height="350" fill="white"/>
+</clipPath>
+</defs>
+</svg>

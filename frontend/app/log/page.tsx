@@ -1,95 +1,43 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { BentoCard, IconButton, VoltButton } from "@/components/ui";
+import { EditFoodSheet } from "@/components/EditFoodSheet";
+import {
+  API_URL,
+  fmtInt,
+  MEAL_SLOTS,
+  saveTodayMeal,
+  type Food,
+  type MealSlot,
+} from "@/lib/leanplate";
 
-// Read backend URL from env, defaulting to local FastAPI server
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-// Matches Food model in backend/gemini.py
-type Food = {
-  name: string;
-  grams: number;
-  calories: number;
-  proteins: number;
-  carbohydrates: number;
-  fats: number;
-};
-
-// Matches MealSlot enum in backend/gemini.py
-type MealSlot = "breakfast" | "lunch" | "dinner" | "snack";
-
-const MEAL_SLOTS: MealSlot[] = ["breakfast", "lunch", "dinner", "snack"];
-
-// Shape returned by GET /foods/search (nutrients are per 100g)
-type SearchMatch = {
-  name: string;
-  calories?: number;
-  proteins?: number;
-  carbohydrates?: number;
-  fats?: number;
-};
-
-// Matches get_today() in backend/db.py
-type TodayTotals = {
-  calories: number;
-  protein: number;
-};
-
-// Format numbers cleanly (at most 1 decimal place)
-const fmt = (n: number) => Math.round(n * 10) / 10;
-
-// Fetch today's totals from GET /today
-async function loadTodayTotals(): Promise<TodayTotals | null> {
-  try {
-    const res = await fetch(`${API_URL}/today`);
-    if (!res.ok) return null;
-    const data = await res.json();
-    return {
-      calories: Number(data.calories) || 0,
-      protein: Number(data.protein) || 0,
-    };
-  } catch {
-    return null;
-  }
-}
+type CaptureMode = "scan" | "type";
 
 export default function LogPage() {
+  const router = useRouter();
+  const [captureMode, setCaptureMode] = useState<CaptureMode>("scan");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [typedText, setTypedText] = useState("");
+
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [foods, setFoods] = useState<Food[] | null>(null);
 
   // Meal metadata for POST /meals
   const [mealSlot, setMealSlot] = useState<MealSlot>("lunch");
   const [mealName, setMealName] = useState("");
-  const [todayTotals, setTodayTotals] = useState<TodayTotals | null>(null);
 
-  // Editing state for the currently tapped food card
+  // Edit / Add bottom sheet state
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
-  const [gramsInput, setGramsInput] = useState("");
-  const [scaling, setScaling] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
+  const [addingNew, setAddingNew] = useState(false);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
-  // Load today's totals on initial render
-  useEffect(() => {
-    let active = true;
-    loadTodayTotals().then((totals) => {
-      if (active && totals) setTodayTotals(totals);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Clean up object URL when preview changes or component unmounts
   useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -98,21 +46,18 @@ export default function LogPage() {
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    // Reset input so the same file can be picked again if needed
     e.target.value = "";
     if (!file) return;
 
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
-    setSaved(false);
     setError(null);
     setFoods(null);
     setEditingIndex(null);
-    setSearchResults([]);
+    setAddingNew(false);
     setLoading(true);
 
     try {
-      // Field name must match FastAPI's `file: UploadFile = File(...)`
       const formData = new FormData();
       formData.append("file", file);
 
@@ -135,146 +80,97 @@ export default function LogPage() {
     }
   }
 
-  function openEditor(index: number) {
-    if (!foods) return;
-    if (editingIndex === index) {
-      setEditingIndex(null);
-      return;
-    }
-    setEditingIndex(index);
-    setGramsInput(String(foods[index].grams));
-    setSearchQuery(foods[index].name);
-    setSearchResults([]);
-  }
-
-  async function handleScaleGrams(index: number) {
-    if (!foods) return;
-    const newGrams = parseFloat(gramsInput);
-    if (!Number.isFinite(newGrams) || newGrams <= 0) {
-      setError("Please enter a valid number of grams.");
+  async function handleTextSubmit() {
+    const text = typedText.trim();
+    if (!text) {
+      setError("Please describe what you ate first.");
       return;
     }
 
-    setScaling(true);
+    setSelectedFile(null);
+    setPreviewUrl(null);
     setError(null);
+    setFoods(null);
+    setEditingIndex(null);
+    setAddingNew(false);
+    setLoading(true);
+
     try {
-      // FastAPI expects `food` in JSON body and `new_grams` as query param
-      const res = await fetch(
-        `${API_URL}/foods/scale?new_grams=${encodeURIComponent(newGrams)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(foods[index]),
-        }
-      );
+      const res = await fetch(`${API_URL}/text`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
 
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
-        throw new Error(errData?.detail || `Scale failed (${res.status})`);
+        throw new Error(
+          errData?.detail || `Failed to analyze text (${res.status})`
+        );
       }
 
-      const scaledFood: Food = await res.json();
-      setFoods((prev) =>
-        prev ? prev.map((item, i) => (i === index ? scaledFood : item)) : prev
-      );
-      setGramsInput(String(scaledFood.grams));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to scale food.");
-    } finally {
-      setScaling(false);
-    }
-  }
-
-  async function handleSearchFood() {
-    const q = searchQuery.trim();
-    if (!q) return;
-
-    setSearching(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `${API_URL}/foods/search?q=${encodeURIComponent(q)}`
-      );
-      if (!res.ok) {
-        const errData = await res.json().catch(() => null);
-        throw new Error(errData?.detail || `Search failed (${res.status})`);
-      }
       const data = await res.json();
-      const matches: SearchMatch[] = Array.isArray(data.foods) ? data.foods : [];
-      setSearchResults(matches.slice(0, 5));
+      setFoods(Array.isArray(data.foods) ? data.foods : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Food search failed.");
+      setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
-      setSearching(false);
+      setLoading(false);
     }
   }
 
-  function handlePickSearchMatch(index: number, match: SearchMatch) {
-    if (!foods) return;
-    const grams = foods[index].grams || 100;
-    const factor = grams / 100;
-
-    // USDA search results are per 100g, so scale to the item's grams
-    const updated: Food = {
-      name: match.name,
-      grams,
-      calories: fmt((match.calories ?? 0) * factor),
-      proteins: fmt((match.proteins ?? 0) * factor),
-      carbohydrates: fmt((match.carbohydrates ?? 0) * factor),
-      fats: fmt((match.fats ?? 0) * factor),
-    };
-
-    setFoods((prev) =>
-      prev ? prev.map((item, i) => (i === index ? updated : item)) : prev
-    );
-    setSearchResults([]);
-    setSearchQuery(updated.name);
-  }
-
-  function handleRemoveFood(index: number) {
-    setFoods((prev) => (prev ? prev.filter((_, i) => i !== index) : prev));
-    if (editingIndex === index) {
-      setEditingIndex(null);
-      setSearchResults([]);
-    } else if (editingIndex !== null && editingIndex > index) {
-      setEditingIndex(editingIndex - 1);
-    }
+  function handleResetToCapture() {
+    setFoods(null);
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setEditingIndex(null);
+    setAddingNew(false);
+    setError(null);
   }
 
   async function handleConfirm() {
-    if (!selectedFile || !foods || foods.length === 0) return;
+    if (!foods || foods.length === 0) return;
 
     setSaving(true);
     setError(null);
 
     try {
-      // 1. Upload the photo first to get photo_path
-      const formData = new FormData();
-      formData.append("file", selectedFile);
+      let photoPath: string | null = null;
+      if (selectedFile) {
+        const formData = new FormData();
+        formData.append("file", selectedFile);
 
-      const photoRes = await fetch(`${API_URL}/photos`, {
-        method: "POST",
-        body: formData,
-      });
+        const photoRes = await fetch(`${API_URL}/photos`, {
+          method: "POST",
+          body: formData,
+        });
 
-      if (!photoRes.ok) {
-        const errData = await photoRes.json().catch(() => null);
-        throw new Error(
-          errData?.detail || `Photo upload failed (${photoRes.status})`
-        );
+        if (!photoRes.ok) {
+          const errData = await photoRes.json().catch(() => null);
+          throw new Error(
+            errData?.detail || `Photo upload failed (${photoRes.status})`
+          );
+        }
+
+        const photoData = await photoRes.json();
+        photoPath = photoData.photo_path ?? null;
       }
 
-      const { photo_path } = await photoRes.json();
-
-      // 2. Save the meal using the exact Meal shape in backend/gemini.py
       const fallbackName =
         mealSlot.charAt(0).toUpperCase() + mealSlot.slice(1);
+      const resolvedName =
+        mealName.trim() ||
+        (foods.length === 1
+          ? foods[0].name
+          : `${foods[0].name} + ${foods.length - 1} more`) ||
+        fallbackName;
+
+      const eatenAt = new Date().toISOString();
       const mealPayload = {
-        name: mealName.trim() || fallbackName,
+        name: resolvedName,
         meal_slot: mealSlot,
         items: foods,
-        photo_path,
-        eaten_at: new Date().toISOString(),
+        photo_path: photoPath,
+        eaten_at: eatenAt,
       };
 
       const mealRes = await fetch(`${API_URL}/meals`, {
@@ -290,16 +186,21 @@ export default function LogPage() {
         );
       }
 
-      // Refresh today's totals and clear the screen for the next meal
-      const updatedTotals = await loadTodayTotals();
-      if (updatedTotals) setTodayTotals(updatedTotals);
-      setSelectedFile(null);
-      setPreviewUrl(null);
-      setFoods(null);
-      setEditingIndex(null);
-      setSearchResults([]);
-      setMealName("");
-      setSaved(true);
+      const savedData = await mealRes.json().catch(() => ({}));
+      const totalCalories = foods.reduce((sum, f) => sum + f.calories, 0);
+      const totalProtein = foods.reduce((sum, f) => sum + f.proteins, 0);
+
+      saveTodayMeal({
+        id: String(savedData.id ?? Date.now()),
+        name: resolvedName,
+        meal_slot: mealSlot,
+        calories: totalCalories,
+        protein: totalProtein,
+        eaten_at: eatenAt,
+        items_count: foods.length,
+      });
+
+      router.push("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save meal.");
     } finally {
@@ -307,36 +208,16 @@ export default function LogPage() {
     }
   }
 
+  const totalCalories = foods
+    ? foods.reduce((sum, f) => sum + f.calories, 0)
+    : 0;
+  const totalProtein = foods
+    ? foods.reduce((sum, f) => sum + f.proteins, 0)
+    : 0;
+
   return (
-    <main className="min-h-screen w-full max-w-md mx-auto px-4 py-6 flex flex-col gap-5">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight">Log a Meal</h1>
-        <p className="text-sm text-neutral-500 mt-1">
-          Take a photo or upload one from your device.
-        </p>
-      </header>
-
-      {/* Today's totals from GET /today */}
-      <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 p-4 grid grid-cols-2 gap-3">
-        <div>
-          <p className="text-xs font-medium text-neutral-500 uppercase tracking-wide">
-            Today&apos;s Calories
-          </p>
-          <p className="text-xl font-bold mt-0.5">
-            {todayTotals ? `${fmt(todayTotals.calories)} kcal` : "—"}
-          </p>
-        </div>
-        <div className="text-right">
-          <p className="text-xs font-medium text-neutral-500 uppercase tracking-wide">
-            Today&apos;s Protein
-          </p>
-          <p className="text-xl font-bold mt-0.5">
-            {todayTotals ? `${fmt(todayTotals.protein)} g` : "—"}
-          </p>
-        </div>
-      </section>
-
-      {/* Hidden file inputs: one forces camera on mobile, one opens file picker */}
+    <div className="min-h-screen bg-[#0C0D10] text-[#F1F5F9]">
+      {/* Hidden file inputs */}
       <input
         ref={cameraInputRef}
         type="file"
@@ -353,263 +234,602 @@ export default function LogPage() {
         className="hidden"
       />
 
-      {/* Mobile-friendly action buttons */}
-      <div className="grid grid-cols-2 gap-3">
-        <button
-          type="button"
-          disabled={loading || saving}
-          onClick={() => cameraInputRef.current?.click()}
-          className="min-h-12 px-4 py-3 rounded-xl bg-emerald-600 text-white font-medium text-sm active:scale-[0.98] transition disabled:opacity-50"
-        >
-          Take photo
-        </button>
-        <button
-          type="button"
-          disabled={loading || saving}
-          onClick={() => uploadInputRef.current?.click()}
-          className="min-h-12 px-4 py-3 rounded-xl border border-neutral-300 dark:border-neutral-700 font-medium text-sm active:scale-[0.98] transition disabled:opacity-50"
-        >
-          Upload photo
-        </button>
-      </div>
-
-      {/* Saved confirmation */}
-      {saved && (
-        <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 px-4 py-3 text-sm font-medium text-center">
-          Saved
-        </div>
-      )}
-
-      {/* Selected photo preview */}
-      {previewUrl && (
-        <div className="rounded-2xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-900">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={previewUrl}
-            alt="Selected meal"
-            className="w-full max-h-72 object-cover"
-          />
-        </div>
-      )}
-
-      {/* Loading state */}
+      {/* 07 · Loading View */}
       {loading && (
-        <div className="rounded-xl bg-neutral-100 dark:bg-neutral-900 px-4 py-3 text-sm font-medium text-center">
-          Reading your meal...
-        </div>
-      )}
-
-      {/* Error message */}
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-4 py-3 text-sm"
-        >
-          {error}
-        </div>
-      )}
-
-      {/* Food list with meal total and confirm controls */}
-      {foods !== null && (
-        <section className="flex flex-col gap-3">
-          {/* Meal total at the top */}
-          <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 p-4 flex items-center justify-between">
+        <main className="w-full max-w-[390px] mx-auto px-5 pt-6 pb-8 flex flex-col min-h-screen">
+          <header className="flex items-center gap-3.5">
+            <IconButton
+              ariaLabel="Cancel analysis"
+              onClick={() => {
+                setLoading(false);
+                handleResetToCapture();
+              }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/figma/icon-back.svg"
+                alt=""
+                width={20}
+                height={20}
+                className="size-5"
+              />
+            </IconButton>
             <div>
-              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300 uppercase tracking-wide">
-                Meal Total
+              <p className="text-[10px] font-bold leading-[12px] tracking-[1.55px] text-[#F1F5F9]/60">
+                01 / CAPTURE
               </p>
-              <p className="text-2xl font-bold text-emerald-950 dark:text-emerald-50">
-                {fmt(foods.reduce((sum, f) => sum + f.calories, 0))} kcal
-              </p>
+              <h1 className="text-[25px] font-extrabold leading-[30px] tracking-[-1.225px]">
+                {captureMode === "scan" ? "Scan meal" : "Type your meal"}
+              </h1>
             </div>
-            <div className="text-right">
-              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300 uppercase tracking-wide">
-                Protein
-              </p>
-              <p className="text-2xl font-bold text-emerald-950 dark:text-emerald-50">
-                {fmt(foods.reduce((sum, f) => sum + f.proteins, 0))} g
-              </p>
+          </header>
+
+          {/* Analyzing Photo Viewfinder */}
+          <div className="mt-7 relative h-[396px] w-full rounded-[16px] overflow-hidden bg-[#14161A]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewUrl || "/figma/sample-plate.png"}
+              alt="Meal being analyzed"
+              className="size-full object-cover"
+            />
+            <div className="absolute inset-0 bg-[#0C0D10]/40" />
+            <div className="absolute inset-4 pointer-events-none">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/figma/corner-glow.svg"
+                alt=""
+                className="absolute inset-0 size-full"
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/figma/volt-corners.svg"
+                alt=""
+                className="absolute inset-0 size-full"
+              />
+            </div>
+            <div className="animate-scan-line absolute left-[18px] right-[18px] h-[2px] rounded-full bg-[#D8FE01]/85 shadow-[0_0_12px_#D8FE01]" />
+          </div>
+
+          <h2 className="mt-8 text-[35px] font-extrabold leading-[42px] tracking-[-1.715px]">
+            Reading your meal...
+          </h2>
+          <p className="mt-1.5 text-[14px] font-medium leading-[17px] text-[#F1F5F9]/60">
+            Identifying foods and estimating macros.
+          </p>
+
+          <BentoCard className="mt-7 p-[15px]">
+            <div className="flex items-center gap-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/figma/icon-spark.svg"
+                alt=""
+                width={17}
+                height={17}
+                className="size-[17px]"
+              />
+              <span className="text-[10px] font-bold leading-[12px] tracking-[1.55px]">
+                {previewUrl ? "ANALYZING PHOTO" : "ANALYZING MEAL"}
+              </span>
+            </div>
+            <div className="mt-3.5 h-[7px] w-full rounded-full bg-[#F1F5F9]/10 overflow-hidden">
+              <div className="h-full w-[62%] rounded-full bg-[#D8FE01] animate-pulse" />
+            </div>
+            <p className="mt-2.5 text-[12px] font-medium leading-[15px] text-[#F1F5F9]/60">
+              You can review every item before saving.
+            </p>
+          </BentoCard>
+        </main>
+      )}
+
+      {/* 03 · Review meal View */}
+      {!loading && foods !== null && (
+        <>
+          <main className="w-full max-w-[390px] mx-auto px-5 pt-6 pb-56 flex flex-col">
+            <header className="flex items-center gap-3.5">
+              <IconButton
+                ariaLabel="Back to capture"
+                onClick={handleResetToCapture}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/figma/icon-back.svg"
+                  alt=""
+                  width={20}
+                  height={20}
+                  className="size-5"
+                />
+              </IconButton>
+              <div>
+                <p className="text-[10px] font-bold leading-[12px] tracking-[1.55px] text-[#F1F5F9]/60">
+                  02 / VERIFY
+                </p>
+                <h1 className="text-[25px] font-extrabold leading-[30px] tracking-[-1.225px]">
+                  Review meal
+                </h1>
+              </div>
+            </header>
+
+            {error && (
+              <div
+                role="alert"
+                className="mt-4 rounded-[16px] bg-red-500/10 border border-red-500/30 text-red-300 px-4 py-3 text-sm"
+              >
+                {error}
+              </div>
+            )}
+
+            {/* Captured meal summary card */}
+            <BentoCard className="mt-5 p-2 pr-3 flex items-center gap-3 min-h-[87px]">
+              <div className="size-[71px] shrink-0 rounded-[12px] overflow-hidden bg-[#F1F5F9]/[0.06] flex items-center justify-center">
+                {previewUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={previewUrl}
+                    alt="Captured meal"
+                    className="size-full object-cover"
+                  />
+                ) : (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src="/figma/icon-plate.svg"
+                    alt=""
+                    width={32}
+                    height={32}
+                    className="size-8 opacity-75"
+                  />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-bold leading-[12px] tracking-[1.55px] text-[#F1F5F9]/60">
+                  AI ESTIMATE
+                </p>
+                <input
+                  type="text"
+                  value={mealName}
+                  onChange={(e) => setMealName(e.target.value)}
+                  placeholder={
+                    foods[0]?.name ? `${foods[0].name} meal` : "Name this meal"
+                  }
+                  className="mt-1 w-full bg-transparent text-[16px] font-bold leading-[20px] text-[#F1F5F9] placeholder:text-[#F1F5F9]/50 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleResetToCapture}
+                className="h-12 px-4 rounded-[16px] bg-[#F1F5F9]/[0.04] border border-[#F1F5F9]/10 text-[12px] font-bold leading-[15px] text-[#F1F5F9] shrink-0 active:scale-[0.97] transition"
+              >
+                Retake
+              </button>
+            </BentoCard>
+
+            {/* Meal slot selector */}
+            <div className="mt-3 grid grid-cols-4 gap-2">
+              {MEAL_SLOTS.map((slot) => (
+                <button
+                  key={slot}
+                  type="button"
+                  onClick={() => setMealSlot(slot)}
+                  className={`h-10 rounded-[12px] text-[12px] font-semibold capitalize border transition ${
+                    mealSlot === slot
+                      ? "bg-[#D8FE01] border-[#D8FE01] text-[#0C0D10] font-bold"
+                      : "bg-[#F1F5F9]/[0.04] border-[#F1F5F9]/10 text-[#F1F5F9]/70"
+                  }`}
+                >
+                  {slot}
+                </button>
+              ))}
+            </div>
+
+            {/* Detected foods header */}
+            <div className="mt-5 flex items-baseline justify-between">
+              <h2 className="text-[25px] font-extrabold leading-[30px] tracking-[-1.225px]">
+                Detected foods
+              </h2>
+              <span className="text-[10px] font-bold leading-[12px] tracking-[1.55px] text-[#F1F5F9]/60 tabular-nums">
+                {String(foods.length).padStart(2, "0")} ITEMS
+              </span>
+            </div>
+
+            {foods.length === 0 ? (
+              <BentoCard className="mt-3 p-6 text-center">
+                <p className="text-[14px] text-[#F1F5F9]/60">
+                  No foods detected. Add one manually or retake.
+                </p>
+              </BentoCard>
+            ) : (
+              <ul className="mt-3 flex flex-col gap-2.5">
+                {foods.map((food, index) => (
+                  <li key={`${food.name}-${index}`}>
+                    <BentoCard className="min-h-[70px] px-3.5 py-2.5 flex items-center gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[15px] font-bold leading-[18px] truncate">
+                          {food.name}
+                        </p>
+                        <p className="text-[12px] font-medium leading-[15px] text-[#F1F5F9]/60 mt-1 tabular-nums">
+                          {fmtInt(food.grams)} g
+                        </p>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <div className="flex items-baseline justify-end gap-1">
+                          <span className="text-[20px] font-extrabold leading-[24px] tracking-[-0.66px] text-[#D8FE01] tabular-nums">
+                            {fmtInt(food.calories)}
+                          </span>
+                          <span className="text-[10px] font-bold leading-[12px] text-[#F1F5F9]/60">
+                            kcal
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-medium leading-[14px] text-[#F1F5F9]/60 mt-0.5 tabular-nums">
+                          {fmtInt(food.proteins)} g protein
+                        </p>
+                      </div>
+
+                      <IconButton
+                        ariaLabel={`Edit ${food.name}`}
+                        onClick={() => {
+                          setAddingNew(false);
+                          setEditingIndex(index);
+                        }}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src="/figma/icon-edit.svg"
+                          alt=""
+                          width={20}
+                          height={20}
+                          className="size-5"
+                        />
+                      </IconButton>
+                    </BentoCard>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {/* Add a food button */}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingIndex(null);
+                setAddingNew(true);
+              }}
+              className="mt-3 h-[49px] w-full rounded-[16px] bg-[#F1F5F9]/[0.04] border border-[#F1F5F9]/10 flex items-center justify-center gap-2.5 text-[14px] font-bold leading-[17px] active:scale-[0.98] transition"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/figma/icon-plus.svg"
+                alt=""
+                width={19}
+                height={19}
+                className="size-[19px]"
+              />
+              <span>Add a food</span>
+            </button>
+
+            <p className="mt-4 text-[13px] font-medium leading-[16px] text-[#F1F5F9]/60">
+              Tap an edit icon to adjust an estimate.
+            </p>
+          </main>
+
+          {/* Sticky Meal Summary */}
+          <div className="fixed bottom-0 inset-x-0 z-20 bg-[#0C0D10]/95 backdrop-blur border-t border-[#F1F5F9]/10">
+            <div className="max-w-[390px] mx-auto px-5 pt-4 pb-6">
+              <div className="flex items-end justify-between">
+                <div>
+                  <span className="block text-[10px] font-bold leading-[12px] tracking-[1.55px] text-[#F1F5F9]/60">
+                    MEAL TOTAL
+                  </span>
+                  <div className="mt-1 flex items-baseline gap-1.5">
+                    <span className="text-[35px] font-extrabold leading-[42px] tracking-[-0.155px] text-[#D8FE01] tabular-nums">
+                      {fmtInt(totalCalories)}
+                    </span>
+                    <span className="text-[13px] font-semibold leading-[16px] text-[#F1F5F9]/60">
+                      kcal
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <span className="block text-[10px] font-bold leading-[12px] tracking-[1.55px] text-[#F1F5F9]/60">
+                    PROTEIN
+                  </span>
+                  <p className="mt-1 text-[33px] font-extrabold leading-[40px] tracking-[-1.089px] text-[#F1F5F9] tabular-nums">
+                    {fmtInt(totalProtein)} g
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4">
+                <VoltButton
+                  disabled={saving || foods.length === 0}
+                  onClick={handleConfirm}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/figma/icon-check-dark.svg"
+                    alt=""
+                    width={20}
+                    height={20}
+                    className="size-5"
+                  />
+                  <span>{saving ? "Saving..." : "Confirm meal"}</span>
+                </VoltButton>
+              </div>
             </div>
           </div>
 
-          {foods.length === 0 ? (
-            <p className="text-sm text-neutral-500 text-center py-4">
-              No foods detected.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {foods.map((food, index) => {
-                const isEditing = editingIndex === index;
-                return (
-                  <li
-                    key={`${food.name}-${index}`}
-                    className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 flex flex-col gap-3"
-                  >
-                    {/* Tap card header to toggle edit mode */}
-                    <button
-                      type="button"
-                      onClick={() => openEditor(index)}
-                      className="w-full text-left flex items-baseline justify-between gap-2"
-                    >
-                      <h2 className="font-semibold text-base leading-snug">
-                        {food.name}
-                      </h2>
-                      <span className="text-sm font-medium text-neutral-500 shrink-0">
-                        {fmt(food.grams)} g · {isEditing ? "Done" : "Edit"}
-                      </span>
-                    </button>
-
-                    {/* Macros grid */}
-                    <div className="grid grid-cols-4 gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800 text-center">
-                      <div>
-                        <p className="text-[11px] text-neutral-500">Calories</p>
-                        <p className="text-sm font-semibold">
-                          {fmt(food.calories)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] text-neutral-500">Protein</p>
-                        <p className="text-sm font-semibold">
-                          {fmt(food.proteins)}g
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] text-neutral-500">Carbs</p>
-                        <p className="text-sm font-semibold">
-                          {fmt(food.carbohydrates)}g
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] text-neutral-500">Fat</p>
-                        <p className="text-sm font-semibold">
-                          {fmt(food.fats)}g
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Inline editor for grams, food search, and removal */}
-                    {isEditing && (
-                      <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex flex-col gap-3">
-                        {/* Grams editor */}
-                        <div className="flex gap-2">
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            min="1"
-                            step="any"
-                            value={gramsInput}
-                            onChange={(e) => setGramsInput(e.target.value)}
-                            placeholder="Grams"
-                            className="flex-1 min-h-10 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 text-sm"
-                          />
-                          <button
-                            type="button"
-                            disabled={scaling}
-                            onClick={() => handleScaleGrams(index)}
-                            className="min-h-10 px-4 rounded-xl bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 text-sm font-medium disabled:opacity-50"
-                          >
-                            {scaling ? "Scaling..." : "Update g"}
-                          </button>
-                        </div>
-
-                        {/* Food name search */}
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Search food name..."
-                            className="flex-1 min-h-10 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 text-sm"
-                          />
-                          <button
-                            type="button"
-                            disabled={searching}
-                            onClick={handleSearchFood}
-                            className="min-h-10 px-4 rounded-xl border border-neutral-300 dark:border-neutral-700 text-sm font-medium disabled:opacity-50"
-                          >
-                            {searching ? "..." : "Search"}
-                          </button>
-                        </div>
-
-                        {/* Up to 5 search matches */}
-                        {searchResults.length > 0 && (
-                          <ul className="rounded-xl border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden">
-                            {searchResults.map((match, mIdx) => (
-                              <li key={`${match.name}-${mIdx}`}>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handlePickSearchMatch(index, match)
-                                  }
-                                  className="w-full text-left px-3 py-2.5 text-xs hover:bg-neutral-100 dark:hover:bg-neutral-800 flex justify-between gap-2"
-                                >
-                                  <span className="font-medium">
-                                    {match.name}
-                                  </span>
-                                  <span className="text-neutral-500 shrink-0">
-                                    {fmt(match.calories ?? 0)} kcal/100g
-                                  </span>
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveFood(index)}
-                          className="min-h-10 rounded-xl border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-sm font-medium"
-                        >
-                          Remove food
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+          {/* 04 · Edit food Bottom Sheet */}
+          {(editingIndex !== null || addingNew) && (
+            <EditFoodSheet
+              key={addingNew ? "new" : `edit-${editingIndex}`}
+              food={editingIndex !== null ? foods[editingIndex] : null}
+              isNew={addingNew}
+              onClose={() => {
+                setEditingIndex(null);
+                setAddingNew(false);
+              }}
+              onSave={(updated) => {
+                if (addingNew) {
+                  setFoods((prev) => (prev ? [...prev, updated] : [updated]));
+                } else if (editingIndex !== null) {
+                  setFoods((prev) =>
+                    prev
+                      ? prev.map((item, i) =>
+                          i === editingIndex ? updated : item
+                        )
+                      : prev
+                  );
+                }
+                setEditingIndex(null);
+                setAddingNew(false);
+              }}
+              onRemove={
+                editingIndex !== null
+                  ? () => {
+                      const idx = editingIndex;
+                      setFoods((prev) =>
+                        prev ? prev.filter((_, i) => i !== idx) : prev
+                      );
+                      setEditingIndex(null);
+                    }
+                  : undefined
+              }
+            />
           )}
+        </>
+      )}
 
-          {/* Meal slot picker & Confirm button */}
-          {foods.length > 0 && (
-            <div className="flex flex-col gap-3 pt-2">
-              <div className="grid grid-cols-4 gap-2">
-                {MEAL_SLOTS.map((slot) => (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => setMealSlot(slot)}
-                    className={`min-h-10 rounded-xl text-xs font-medium capitalize border transition ${
-                      mealSlot === slot
-                        ? "bg-emerald-600 border-emerald-600 text-white"
-                        : "border-neutral-300 dark:border-neutral-700"
-                    }`}
-                  >
-                    {slot}
-                  </button>
-                ))}
-              </div>
-
-              <input
-                type="text"
-                value={mealName}
-                onChange={(e) => setMealName(e.target.value)}
-                placeholder="Meal name (optional)"
-                className="min-h-11 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 text-sm"
+      {/* 02 · Scan meal / 05 · Type your meal */}
+      {!loading && foods === null && (
+        <main className="w-full max-w-[390px] mx-auto px-5 pt-6 pb-8 flex flex-col min-h-screen">
+          <header className="flex items-center gap-3.5">
+            <IconButton
+              ariaLabel="Back to Today"
+              onClick={() => router.push("/")}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/figma/icon-back.svg"
+                alt=""
+                width={20}
+                height={20}
+                className="size-5"
               />
+            </IconButton>
+            <div>
+              <p className="text-[10px] font-bold leading-[12px] tracking-[1.55px] text-[#F1F5F9]/60">
+                01 / CAPTURE
+              </p>
+              <h1 className="text-[25px] font-extrabold leading-[30px] tracking-[-1.225px]">
+                {captureMode === "scan" ? "Scan meal" : "Type your meal"}
+              </h1>
+            </div>
+          </header>
 
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleConfirm}
-                className="min-h-12 w-full rounded-xl bg-emerald-600 text-white font-semibold text-base active:scale-[0.98] transition disabled:opacity-50"
-              >
-                {saving ? "Saving..." : "Confirm"}
-              </button>
+          {error && (
+            <div
+              role="alert"
+              className="mt-4 rounded-[16px] bg-red-500/10 border border-red-500/30 text-red-300 px-4 py-3 text-sm"
+            >
+              {error}
             </div>
           )}
-        </section>
+
+          {captureMode === "scan" ? (
+            <>
+              <h2 className="mt-5 text-[37px] font-extrabold leading-[45px] tracking-[-1.813px]">
+                Frame your plate
+              </h2>
+              <p className="mt-1 text-[14px] font-medium leading-[17px] text-[#F1F5F9]/60">
+                Keep every item inside the corners.
+              </p>
+
+              {/* Camera Viewfinder */}
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="mt-4 relative h-[382px] w-full rounded-[16px] overflow-hidden bg-[#14161A] text-left group"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/figma/sample-plate.png"
+                  alt="Meal framing preview"
+                  className="size-full object-cover opacity-85 group-hover:scale-[1.01] transition duration-300"
+                />
+                <div className="absolute inset-0 bg-[#0C0D10]/18" />
+                <div className="absolute inset-4 pointer-events-none">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/figma/corner-glow.svg"
+                    alt=""
+                    className="absolute inset-0 size-full"
+                  />
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/figma/volt-corners.svg"
+                    alt=""
+                    className="absolute inset-0 size-full"
+                  />
+                </div>
+              </button>
+
+              {/* Capture Controls */}
+              <div className="mt-auto pt-8 flex flex-col items-center">
+                <div className="w-full grid grid-cols-3 items-center">
+                  {/* Gallery */}
+                  <div className="flex flex-col items-center gap-2">
+                    <IconButton
+                      ariaLabel="Choose from gallery"
+                      onClick={() => uploadInputRef.current?.click()}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/figma/icon-gallery.svg"
+                        alt=""
+                        width={20}
+                        height={20}
+                        className="size-5"
+                      />
+                    </IconButton>
+                    <span className="text-[11px] font-medium leading-[14px] text-[#F1F5F9]/60">
+                      Gallery
+                    </span>
+                  </div>
+
+                  {/* Capture Shutter */}
+                  <div className="flex flex-col items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="Capture meal photo"
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="size-[80px] rounded-full border-2 border-[#F1F5F9]/30 p-[5px] flex items-center justify-center active:scale-[0.96] transition"
+                    >
+                      <span className="size-[66px] rounded-full bg-[#D8FE01] flex items-center justify-center shadow-[0_0_24px_rgba(216,254,1,0.25)]">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src="/figma/icon-camera-shutter.svg"
+                          alt=""
+                          width={24}
+                          height={24}
+                          className="size-6"
+                        />
+                      </span>
+                    </button>
+                    <span className="text-[11px] font-semibold leading-[14px]">
+                      Capture
+                    </span>
+                  </div>
+
+                  <div />
+                </div>
+
+                {/* Type it instead */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setCaptureMode("type");
+                  }}
+                  className="mt-5 h-12 px-4 rounded-[16px] flex items-center justify-center gap-3 text-[13px] font-semibold leading-[16px] text-[#F1F5F9] hover:bg-[#F1F5F9]/[0.04] transition"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/figma/icon-keyboard.svg"
+                    alt=""
+                    width={18}
+                    height={18}
+                    className="size-[18px]"
+                  />
+                  <span>Type it instead</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h2 className="mt-6 text-[37px] font-extrabold leading-[45px] tracking-[-1.813px]">
+                What did you eat?
+              </h2>
+              <p className="mt-1.5 text-[15px] font-medium leading-[18px] text-[#F1F5F9]/60">
+                List each food and its portion.
+              </p>
+
+              {/* Capture mode selector */}
+              <BentoCard className="mt-6 h-[56px] p-1 grid grid-cols-2 items-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setCaptureMode("scan");
+                  }}
+                  className="h-12 rounded-[14px] flex items-center justify-center gap-2.5 text-[14px] font-semibold text-[#F1F5F9]/60 hover:text-[#F1F5F9] transition"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/figma/icon-camera-light.svg"
+                    alt=""
+                    width={18}
+                    height={18}
+                    className="size-[18px] opacity-60"
+                  />
+                  <span>Photo</span>
+                </button>
+                <div className="h-12 rounded-[14px] bg-[#F1F5F9]/[0.04] border border-[#F1F5F9]/10 flex items-center justify-center gap-2 text-[13px] font-bold text-[#F1F5F9]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/figma/icon-keyboard.svg"
+                    alt=""
+                    width={18}
+                    height={18}
+                    className="size-[18px]"
+                  />
+                  <span>Typed grams only</span>
+                </div>
+              </BentoCard>
+
+              {/* Meal description textarea */}
+              <div className="mt-6">
+                <label className="block text-[10px] font-bold leading-[12px] tracking-[1.55px] text-[#F1F5F9]/60">
+                  MEAL DESCRIPTION
+                </label>
+                <BentoCard className="mt-2 relative h-[213px] p-4">
+                  <textarea
+                    value={typedText}
+                    onChange={(e) => setTypedText(e.target.value)}
+                    placeholder={"Example: 350g white rice,\n3 longganisa"}
+                    className="size-full resize-none bg-transparent text-[17px] leading-[25px] text-[#F1F5F9] placeholder:text-[#F1F5F9]/45 focus:outline-none"
+                  />
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/figma/icon-keyboard.svg"
+                    alt=""
+                    width={23}
+                    height={23}
+                    className="size-[23px] opacity-60 absolute right-4 bottom-4 pointer-events-none"
+                  />
+                </BentoCard>
+              </div>
+
+              <p className="mt-5 text-[14px] font-medium leading-[22px] text-[#F1F5F9]/60">
+                Use grams for weighed foods and counts for individual items.
+              </p>
+
+              <div className="mt-auto pt-8">
+                <VoltButton onClick={handleTextSubmit}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/figma/icon-check-dark.svg"
+                    alt=""
+                    width={20}
+                    height={20}
+                    className="size-5"
+                  />
+                  <span>Find foods</span>
+                </VoltButton>
+              </div>
+            </>
+          )}
+        </main>
       )}
-    </main>
+    </div>
   );
 }
