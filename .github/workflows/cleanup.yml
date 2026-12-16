@@ -1,0 +1,16 @@
+name: Daily photo cleanup
+
+on:
+  schedule:
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger photo cleanup
+        run: |
+          curl -X POST --fail --max-time 180 \
+            -H "X-Cleanup-Key: ${{ secrets.CLEANUP_KEY }}" \
+            "${{ secrets.BACKEND_URL }}/cleanup"
