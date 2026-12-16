@@ -12,5 +12,5 @@ jobs:
       - name: Trigger photo cleanup
         run: |
           curl -X POST --fail --max-time 180 \
-            -H "cleanup_key: ${{ secrets.CLEANUP_KEY }}" \
+            -H "X-Cleanup-Key: ${{ secrets.CLEANUP_KEY }}" \
             "${{ secrets.BACKEND_URL }}/cleanup"

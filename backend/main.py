@@ -43,9 +43,9 @@ async def read_validated_image(file: UploadFile) -> tuple[bytes, str]:
     return image_bytes, file.content_type
 
 @app.post("/cleanup")
-def cleanup(cleanup_key: str | None = Header(default=None)):
+def cleanup(x_cleanup_key: str | None = Header(default=None)):
     key = os.getenv("CLEANUP_KEY")
-    if cleanup_key != key:
+    if x_cleanup_key != key:
         raise HTTPException(status_code=401)
     count = delete_old_photos()
     return { "deleted": count}
