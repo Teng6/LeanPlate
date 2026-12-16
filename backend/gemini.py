@@ -61,7 +61,7 @@ TEXT_PROMPT = (
 )
 
 
-MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
+MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
 MODEL_TIMEOUT_SECONDS = 45.0
 
 
