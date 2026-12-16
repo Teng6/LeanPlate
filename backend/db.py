@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from supabase import create_client
@@ -52,3 +52,25 @@ def get_today():
             fats += food['fats']
     
     return { "calories": round(calories, 1), "carbohydrates": round(carbohydrates, 1), "fats": round(fats, 1), "protein": round(protein, 1)}
+
+
+def get_old_photos(days: int = 7) -> list[dict]:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    result = (
+        supabase.table("meals")
+        .select("id", "photo_path")
+        .lt("eaten_at", cutoff.isoformat())
+        .not_.is_("photo_path", "null")
+        .execute()
+    )
+    return result.data
+
+def delete_old_photos() -> int:
+    photos = get_old_photos()
+    if not photos:
+        return 0
+    photo_paths = [p["photo_path"] for p in photos]
+    supabase.storage.from_("meal-photos").remove(photo_paths)
+    ids = [p["id"] for p in photos]
+    supabase.table("meals").update({"photo_path": None}).in_("id", ids).execute()
+    return len(photo_paths)

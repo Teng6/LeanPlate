@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from gemini import identify_food, apply_usda, Meal, identify_text, Food
-from db import save_meal, store_photo, get_today
+from db import save_meal, store_photo, get_today, get_old_photos, delete_old_photos
 from usda import search_food, scale_food
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -47,7 +47,8 @@ def cleanup(cleanup_key: str | None = Header(default=None)):
     key = os.getenv("CLEANUP_KEY")
     if cleanup_key != key:
         raise HTTPException(status_code=401)
-    return { "deleted": 0}
+    count = delete_old_photos()
+    return { "deleted": count}
 
 @app.get("/today")
 def today():
@@ -90,3 +91,4 @@ async def log_text(body: TextInput):
     foods = await asyncio.to_thread(identify_text, text)
     await asyncio.gather(*(asyncio.to_thread(apply_usda, food) for food in foods))
     return {"foods": foods}
+
