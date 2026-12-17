@@ -10,6 +10,7 @@ import os
 load_dotenv()
 supabase = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_API_KEY"])
 
+PH = ZoneInfo("Asia/Manila")
 
 def save_meal(meal: Meal):
     meal_data = meal.model_dump(mode="json", exclude={"items"})
@@ -74,3 +75,44 @@ def delete_old_photos() -> int:
     ids = [p["id"] for p in photos]
     supabase.table("meals").update({"photo_path": None}).in_("id", ids).execute()
     return len(photo_paths)
+
+
+def get_settings():
+    result = supabase.table("settings").select("*").eq("id", 1).execute()
+    return result.data[0] if result.data else None
+
+def save_settings(data: dict):
+    supabase.table("settings").upsert({"id": 1, **data}).execute()
+    supabase.table("weight_logs").insert({"weight_kg": data["weight_kg"]}).execute()
+    
+
+def get_history(days: int) -> list[dict]:
+    today = datetime.now(PH).date()
+    start = today - timedelta(days=days - 1)
+    start_time = datetime.combine(start, datetime.min.time(), tzinfo=PH)
+
+    rows = (
+        supabase.table("meals")
+        .select("eaten_at, food_items(calories, proteins, carbohydrates, fats)")
+        .gte("eaten_at", start_time.isoformat())
+        .execute()
+        .data
+    )
+
+    totals = {
+        start + timedelta(days=i): {
+            "calories": 0, "protein": 0, "carbohydrates": 0, "fats": 0
+        }
+        for i in range(days)
+    }
+    for meal in rows:
+        day = datetime.fromisoformat(meal["eaten_at"]).astimezone(PH).date()
+        if day not in totals:
+            continue
+        for item in meal["food_items"]:
+            totals[day]["calories"] += item["calories"] or 0
+            totals[day]["protein"] += item["proteins"] or 0
+            totals[day]["carbohydrates"] += item["carbohydrates"] or 0
+            totals[day]["fats"] += item["fats"] or 0
+
+    return [{"date": d.isoformat(), **t} for d, t in totals.items()]

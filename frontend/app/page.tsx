@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BentoCard, CalorieRing, TabBar, VoltButton } from "@/components/ui";
 import {
@@ -253,6 +254,14 @@ export default function TodayPage() {
         )}
 
         {/* Primary CTA */}
+        <nav aria-label="Account and history" className="mt-5 grid grid-cols-2 gap-3">
+          <Link href="/settings" className="rounded-[14px] border border-[#F1F5F9]/10 bg-[#F1F5F9]/[0.04] px-3 py-3 text-center text-[12px] font-bold text-[#F1F5F9]/75 transition hover:border-[#D8FE01]/50 hover:text-[#D8FE01]">
+            Settings
+          </Link>
+          <Link href="/history" className="rounded-[14px] border border-[#F1F5F9]/10 bg-[#F1F5F9]/[0.04] px-3 py-3 text-center text-[12px] font-bold text-[#F1F5F9]/75 transition hover:border-[#D8FE01]/50 hover:text-[#D8FE01]">
+            History
+          </Link>
+        </nav>
         <div className="mt-5">
           <VoltButton onClick={() => router.push("/log")}>
             {/* eslint-disable-next-line @next/next/no-img-element */}

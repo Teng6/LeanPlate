@@ -49,17 +49,19 @@ export function IconButton({
 export function VoltButton({
   onClick,
   disabled,
+  type = "button",
   children,
   className = "",
 }: {
   onClick?: () => void;
   disabled?: boolean;
+  type?: "button" | "submit";
   children: ReactNode;
   className?: string;
 }) {
   return (
     <button
-      type="button"
+      type={type}
       onClick={onClick}
       disabled={disabled}
       className={`h-[52px] w-full rounded-[16px] bg-[#D8FE01] text-[#0C0D10] font-bold text-[15px] leading-[18px] flex items-center justify-center gap-[9px] active:scale-[0.98] transition disabled:opacity-50 ${className}`}
