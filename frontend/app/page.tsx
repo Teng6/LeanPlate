@@ -262,6 +262,17 @@ export default function TodayPage() {
             History
           </Link>
         </nav>
+        <nav aria-label="Meal planning" className="mt-3 grid grid-cols-3 gap-2">
+          <Link href="/foods" className="rounded-[14px] border border-[#F1F5F9]/10 bg-[#F1F5F9]/[0.04] px-2 py-3 text-center text-[11px] font-bold text-[#F1F5F9]/75 transition hover:border-[#D8FE01]/50 hover:text-[#D8FE01]">
+            Foods
+          </Link>
+          <Link href="/plans/make" className="rounded-[14px] border border-[#F1F5F9]/10 bg-[#F1F5F9]/[0.04] px-2 py-3 text-center text-[11px] font-bold text-[#F1F5F9]/75 transition hover:border-[#D8FE01]/50 hover:text-[#D8FE01]">
+            Make plan
+          </Link>
+          <Link href="/plans" className="rounded-[14px] border border-[#F1F5F9]/10 bg-[#F1F5F9]/[0.04] px-2 py-3 text-center text-[11px] font-bold text-[#F1F5F9]/75 transition hover:border-[#D8FE01]/50 hover:text-[#D8FE01]">
+            Saved plans
+          </Link>
+        </nav>
         <div className="mt-5">
           <VoltButton onClick={() => router.push("/log")}>
             {/* eslint-disable-next-line @next/next/no-img-element */}

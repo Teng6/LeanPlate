@@ -30,6 +30,7 @@ export default function LogPage() {
   // Meal metadata for POST /meals
   const [mealSlot, setMealSlot] = useState<MealSlot>("lunch");
   const [mealName, setMealName] = useState("");
+  const [mealPrice, setMealPrice] = useState("");
 
   // Edit / Add bottom sheet state
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -169,6 +170,7 @@ export default function LogPage() {
         name: resolvedName,
         meal_slot: mealSlot,
         items: foods,
+        price: mealPrice === "" ? null : Number(mealPrice),
         photo_path: photoPath,
         eaten_at: eatenAt,
       };
@@ -419,6 +421,26 @@ export default function LogPage() {
                 </button>
               ))}
             </div>
+
+            <BentoCard className="mt-3 p-3.5">
+              <label htmlFor="meal-price" className="block text-[10px] font-bold tracking-[1.4px] text-[#F1F5F9]/60">
+                PRICE (₱) · OPTIONAL · WHOLE MEAL
+              </label>
+              <div className="relative mt-2">
+                <span className="absolute left-3 top-[13px] text-[14px] font-semibold text-[#F1F5F9]/55">₱</span>
+                <input
+                  id="meal-price"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={mealPrice}
+                  onChange={(event) => setMealPrice(event.target.value)}
+                  placeholder="Meal total"
+                  className="h-12 w-full rounded-[12px] border border-[#F1F5F9]/10 bg-[#0C0D10] pl-8 pr-3 text-[15px] font-semibold text-[#F1F5F9] outline-none focus:border-[#D8FE01]"
+                />
+              </div>
+            </BentoCard>
 
             {/* Detected foods header */}
             <div className="mt-5 flex items-baseline justify-between">
