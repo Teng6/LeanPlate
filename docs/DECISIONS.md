@@ -1,0 +1,13 @@
+# DECISIONS: LeanPlate
+
+- **Web first.** Android Studio is too heavy for the laptop.
+- **FastAPI backend, Next.js frontend.** Python does the AI work.
+- **Free hosting:** Vercel, Render, Supabase.
+- **Gemini free tier.** Keep AI calls in one place so the model can be swapped.
+- **Food data:** USDA plus AI estimates. The user fixes them.
+- **No logins and no `user_id` for the demo.**
+- **Cut order:** voice first. Keep photo logging and daily totals.
+- **Photos deleted after 1 week** by a daily GitHub Actions job.
+- **One chat screen** for typing or uploading meals.
+- **Meal plan:** Gemini makes whole meals and code does the math. This replaces the PuLP solver, which made tiny portions.
+- **Chat coach:** discuss after the MVP.

@@ -1,0 +1,105 @@
+# ARCHITECTURE: LeanPlate
+
+## System
+| Part | Tool | Host |
+|---|---|---|
+| Screens | Next.js | Vercel |
+| Backend | Python, FastAPI | Render |
+| Database and photos | Supabase | Supabase |
+| AI | Gemini API | Google |
+| Food data | USDA FoodData Central | USDA |
+| Daily cleanup | GitHub Actions | GitHub |
+
+The screens talk only to the backend. Only the backend holds secret keys.
+
+## Backend layout
+- **Features:** meal logging, meal planning (with foods), progress, settings, cleanup.
+- **Helpers:** AI client, USDA client, Food Numbers (math only), Targets, Data Access.
+- Features call helpers directly. Helpers do not call each other.
+
+## Rules
+- AI models in order: `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`. If all fail, show an error.
+- Nothing is saved until the user confirms.
+- Days follow Philippine time.
+- Meal photos are kept for 1 week.
+- Turn on Row Level Security on every Supabase table.
+
+## Tables
+| Table | Columns |
+|---|---|
+| meals | id, name, meal_slot, eaten_at, photo_path, price |
+| food_items | id, meal_id (to meals), name, grams, calories, protein, carbs, fats |
+| foods | id, name, calories, protein, carbs, fats, price_per_kg, preference |
+| settings | id, sex, age, height_cm, weight_kg, activity, goal, height_unit, weight_unit |
+| weight_logs | id, weight_kg, logged_at |
+| meal_plans | id, created_at, weekly_budget, meal_slots (list), variety, daily_calories, daily_protein, daily_carbs, daily_fats |
+| plan_items | id, plan_id (to meal_plans), day, meal_slot, name, grams, calories, protein, carbs, fats, price |
+
+`meal_slot`: breakfast, lunch, dinner, snack, pre_workout, post_workout.
+
+## Targets
+- Maintenance: Mifflin-St Jeor, times activity (sedentary 1.2, light 1.375, moderate 1.55, heavy 1.725).
+- Cut: minus 500. Bulk: plus 300.
+- Protein: 1.6 g per kg. Fat: 25% of calories. Carbs: the rest.
+- Weight used: 7-day average of weigh-ins.
+- Weekly target is calculated, not saved.
+
+## Endpoints
+### Meal logging
+| Endpoint | What it does |
+|---|---|
+| POST /meals/analyze | Photo, text or both, plus current food list. Returns the updated list. Saves nothing. |
+| GET /foods/search | Find a food in USDA. |
+| POST /foods/scale | Food and grams. Returns new numbers. |
+| POST /photos | Save the photo on confirm. |
+| POST /meals | Save the confirmed meal. |
+| GET /today | Today's totals. |
+
+### Meal plan and foods
+| Endpoint | What it does |
+|---|---|
+| POST /meal-plans/generate | Budget, slots, variety, locks, last plan. Returns a 7-day plan. Also reshuffle and remake. Saves nothing. |
+| POST /meal-plans/swap | Swap a food, get new numbers. Saves nothing. |
+| POST /meal-plans | Confirm and save. |
+| GET /meal-plans | List saved plans. |
+| GET /meal-plans/{id} | Plan and shopping list. |
+| DELETE /meal-plans/{id} | Delete a plan. |
+| GET /foods | List saved foods. |
+| POST /foods | Add a food. |
+| PUT /foods/{id} | Change a food or its price. |
+| DELETE /foods/{id} | Delete a food. |
+
+### Settings, progress, cleanup
+| Endpoint | What it does |
+|---|---|
+| GET /settings | Info, daily targets, weekly target. |
+| PUT /settings | Save info, goal, units. Also adds a weigh-in. |
+| GET /history?days=7 or 30 | Calories, macros, money spent per day. |
+| GET /weights?days=7 or 30 | Weigh-ins. |
+| POST /weights | Add a weigh-in. |
+| POST /cleanup | Delete photos older than 1 week. Needs a secret key. GitHub runs it daily. |
+
+## Functions
+### Meal logging
+`analyze_meal(photo, text, current_foods)`, `search_food(query)`, `scale_food(food, grams)`, `store_photo(photo)`, `save_meal(meal)`, `get_today()`
+
+### Meal planning
+`generate_plan(budget, slots, variety, locks, last_plan)`, `keep_locks(new_plan, last_plan, locks)`, `swap_food(plan, old_food, new_food)`, `save_plan(plan)`, `list_plans()`, `get_plan(plan_id)`, `delete_plan(plan_id)`, `list_foods()`, `add_food(food)`, `update_food(food_id, changes)`, `delete_food(food_id)`
+
+### Settings and progress
+`get_settings()`, `save_settings(settings)`, `get_history(days)`, `get_weights(days)`, `add_weight(weight_kg)`
+
+### Cleanup
+`check_cleanup_key(key)`, `cleanup_photos()`
+
+### Helpers
+| Helper | Functions |
+|---|---|
+| AI client | `ask_gemini(input, prompt, schema)` |
+| USDA client | `search_usda(query)` |
+| Food Numbers | `scale_food(food, grams)`, `add_up(items)`, `fit_to_targets(meals, targets)`, `make_shopping_list(plan)` |
+| Targets | `calc_targets(settings)`, `average_weight(weights)` |
+| Data Access | `upload_photo(photo)`, `insert_meal(meal)`, `select_meals(days)`, `select_old_photos()`, `remove_photos(paths)`, `select_settings()`, `upsert_settings(settings)`, `select_weights(days)`, `insert_weight(weight_kg)`, `select_foods()`, `insert_food(food)`, `update_food_row(food_id, changes)`, `delete_food_row(food_id)`, `insert_plan(plan)`, `select_plans()`, `select_plan(plan_id)`, `delete_plan_row(plan_id)` |
+
+## Risk
+No logins yet. Anyone with the link could see data and use up the Gemini limit.
