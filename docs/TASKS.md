@@ -11,11 +11,11 @@ Do one section at a time.
 - [x] Keys in `backend/.env`
 
 ## B. Meal logging (backend)
-- [ ] AI client and USDA client
-- [ ] POST /meals/analyze
-- [ ] GET /foods/search and POST /foods/scale
-- [ ] POST /photos and POST /meals
-- [ ] GET /today
+- [x] AI client and USDA client
+- [x] POST /meals/analyze
+- [x] GET /foods/search and POST /foods/scale
+- [x] POST /photos and POST /meals
+- [x] GET /today
 
 ## C. Meal logging (screen)
 - [ ] One chat page: upload or type, fix, confirm, today's totals
