@@ -1,8 +1,8 @@
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, TypeAdapter
 
-from features.meal_logging import analyze_meal, scale_food, search_food
-from schema import Food
+from features.meal_logging import analyze_meal, save_meal, scale_food, search_food, store_photo
+from schema import Food, Meal
 
 app = FastAPI()
 
@@ -40,3 +40,15 @@ def analyze(
         return {"foods": analyze_meal(photo, text, foods)}
     except Exception:
         raise HTTPException(503, "AI is busy, try again")
+    
+    
+@app.post("/photos")
+def photos(photo: UploadFile):
+    if photo.content_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise HTTPException(400, "Use a JPEG, PNG or WebP photo")
+    return {"photo_path": store_photo(photo)}
+
+
+@app.post("/meals")
+def meals(meal: Meal):
+    return {"meal_id": save_meal(meal)}
