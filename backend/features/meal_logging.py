@@ -2,7 +2,10 @@ import base64
 import json
 
 from helpers.ai_client import ask_gemini
-from schema import FoodList
+from helpers.foodnumbers import scale_food
+from helpers.USDA_client import search_usda
+
+from schema import Food, FoodList
 
 
 PROMPT = """You log meals. Return the full list of foods in the meal.
@@ -32,6 +35,9 @@ def analyze_meal(photo, text, current_foods):
     result = ask_gemini(input, PROMPT, FoodList)
     return result.items
 
+def search_food(query):
+    foods = search_usda(query)
+    return [Food(grams=100, **food) for food in foods]
 
 if __name__ == "__main__":
     print(analyze_meal(None, "1 cup rice and chicken adobo", []))

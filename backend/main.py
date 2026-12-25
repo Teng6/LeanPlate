@@ -1,9 +1,42 @@
-from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field, TypeAdapter
 
-load_dotenv()
+from features.meal_logging import analyze_meal, scale_food, search_food
+from schema import Food
+
 app = FastAPI()
 
-@app.get("/health")
-def health():
-    return { "status": "heatlhy bithc"}
+
+class ScaleRequest(BaseModel):
+    food: Food
+    grams: float = Field(gt=0)
+
+
+@app.get("/foods/search")
+def foods_search(query: str):
+    try:
+        return {"foods": search_food(query)}
+    except Exception:
+        raise HTTPException(502, "Food search failed")
+
+
+@app.post("/foods/scale")
+def foods_scale(data: ScaleRequest):
+    return scale_food(data.food, data.grams)
+
+
+@app.post("/meals/analyze")
+def analyze(
+    photo: UploadFile | None = File(None),
+    text: str | None = Form(None),
+    current_foods: str = Form("[]"),
+):
+    if not photo and not text:
+        raise HTTPException(400, "Send a photo or text")
+
+    foods = TypeAdapter(list[Food]).validate_json(current_foods)
+
+    try:
+        return {"foods": analyze_meal(photo, text, foods)}
+    except Exception:
+        raise HTTPException(503, "AI is busy, try again")
