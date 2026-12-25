@@ -18,7 +18,7 @@ Do one section at a time.
 - [x] GET /today
 
 ## C. Meal logging (screen)
-- [ ] One chat page: upload or type, fix, confirm, today's totals
+- [x] One chat page: upload or type, fix, confirm, today's totals
 
 ## D. Put it online
 - [ ] Render and Vercel
