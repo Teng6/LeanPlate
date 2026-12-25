@@ -1,12 +1,28 @@
 import os
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from dotenv import load_dotenv
 from supabase import create_client
 
+PH_TIME = timezone(timedelta(hours=8))
+
 load_dotenv()
 
 db = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
+
+
+def select_meals(days):
+    today = datetime.now(PH_TIME).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = today - timedelta(days=days - 1)
+
+    return (
+        db.table("meals")
+        .select("*, food_items(*)")
+        .gte("eaten_at", start.isoformat())
+        .execute()
+        .data
+    )
 
 
 def upload_photo(photo):

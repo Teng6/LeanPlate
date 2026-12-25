@@ -1,10 +1,15 @@
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, TypeAdapter
 
-from features.meal_logging import analyze_meal, save_meal, scale_food, search_food, store_photo
+from features.meal_logging import analyze_meal, get_today, save_meal, scale_food, search_food, store_photo
 from schema import Food, Meal
 
 app = FastAPI()
+
+
+@app.get("/today")
+def today():
+    return get_today()
 
 
 class ScaleRequest(BaseModel):
