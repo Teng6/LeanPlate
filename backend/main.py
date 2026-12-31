@@ -1,9 +1,13 @@
 from contextlib import contextmanager
+import hashlib
 import os
 import secrets
+import threading
+import time
+from ipaddress import IPv6Address, ip_address
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -29,16 +33,53 @@ from redact import redact
 from schema import Food, GenerateRequest, Meal, MealPlan, SavedFood, Settings, SwapRequest
 
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
+MAX_WRONG_TRIES = 20
+WRONG_TRY_SECONDS = 15 * 60
+
+# shortcut: lost on restart and counted per server process, use the database if there are more
+wrong_tries = {}  # {visitor address: {digest of a wrong passcode: time}}
+wrong_tries_lock = threading.Lock()
 
 # query values are text, so change them to int first
 Days = Annotated[Literal[7, 30], BeforeValidator(int)]
 
 
-def check_passcode(x_passcode: str = Header("")):
+def group_address(address):
+    """One home connection has a whole /64 of IPv6 addresses, so count those as one."""
+    try:
+        ip = ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 4:
+        return address
+    return str(ip.ipv4_mapped or IPv6Address(int(ip) >> 64 << 64))
+
+
+def count_try(address, passcode, wrong):
+    """Refuse an address with too many wrong tries. Otherwise remember a wrong one.
+    The app sends a passcode with several requests, so the same wrong one counts once."""
+    now = time.monotonic()
+    with wrong_tries_lock:
+        for key, tries in list(wrong_tries.items()):
+            wrong_tries[key] = {digest: t for digest, t in tries.items() if now - t < WRONG_TRY_SECONDS}
+            if not wrong_tries[key]:
+                del wrong_tries[key]
+        if len(wrong_tries.get(address, {})) >= MAX_WRONG_TRIES:
+            raise HTTPException(429, "Too many wrong passcode tries. Wait 15 minutes and try again")
+        if wrong:
+            wrong_tries.setdefault(address, {}).setdefault(hashlib.sha256(passcode.encode()).digest(), now)
+
+
+def check_passcode(request: Request, x_passcode: str = Header("")):
     passcode = os.getenv("DEMO_PASSCODE")
     if not passcode:
         raise HTTPException(503, "DEMO_PASSCODE is not set on the server")
-    if not secrets.compare_digest(x_passcode.encode(), passcode.encode()):
+    wrong = not secrets.compare_digest(x_passcode.encode(), passcode.encode())
+    if x_passcode:  # the app sends an empty one before the user types it
+        # Cloudflare is in front of Render and always sets this header. X-Forwarded-For can be faked
+        address = request.headers.get("CF-Connecting-IP") or request.client.host
+        count_try(group_address(address), x_passcode, wrong)
+    if wrong:
         raise HTTPException(401, "Wrong passcode")
 
 
@@ -91,7 +132,7 @@ def today():
 
 class ScaleRequest(BaseModel):
     food: Food
-    grams: float = Field(gt=0, allow_inf_nan=False)
+    grams: float = Field(gt=0, le=10000, allow_inf_nan=False)
 
 
 @app.get("/foods/search")
@@ -179,7 +220,7 @@ def generate(data: GenerateRequest):
 def swap(data: SwapRequest):
     with clear_error(502, "Could not swap the food"):
         items = [item.model_dump() for item in data.items]
-        return swap_food(items, data.locks, data.old_food, data.new_food.model_dump())
+        return swap_food(items, data.locks, data.old_food, data.new_food.model_dump(), data.targets.model_dump())
 
 
 @app.post("/meal-plans")

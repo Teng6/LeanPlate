@@ -9,11 +9,11 @@ class Food(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
     name: str
-    grams: float = Field(gt=0)
-    calories: float = Field(ge=0)
-    protein: float = Field(ge=0)
-    carbs: float = Field(ge=0)
-    fats: float = Field(ge=0)
+    grams: float = Field(gt=0, le=10000)
+    calories: float = Field(ge=0, le=10000)
+    protein: float = Field(ge=0, le=10000)
+    carbs: float = Field(ge=0, le=10000)
+    fats: float = Field(ge=0, le=10000)
 
 
 class SavedFood(BaseModel):
@@ -45,7 +45,7 @@ class Meal(BaseModel):
     meal_slot: MealSlot | None = None
     eaten_at: datetime
     photo_path: str | None = None
-    price: float | None = Field(None, ge=0, allow_inf_nan=False)
+    price: float | None = Field(None, ge=0, le=100000, allow_inf_nan=False)
     items: list[Food] = Field(min_length=1)
 
 
@@ -75,8 +75,17 @@ class PlanInputs(BaseModel):
         return slots
 
 
+class Targets(BaseModel):
+    # whole numbers, like calc_targets makes
+    calories: int = Field(ge=0, le=100000)
+    protein: int = Field(ge=0, le=100000)
+    carbs: int = Field(ge=0, le=100000)
+    fats: int = Field(ge=0, le=100000)
+
+
 class MealPlan(PlanInputs):
     items: list[PlanItem] = Field(min_length=1, max_length=1000)
+    targets: Targets
 
 
 def check_locks(locks, items):
@@ -114,6 +123,7 @@ class SwapRequest(BaseModel):
     locks: list[int]
     old_food: str
     new_food: NewFood
+    targets: Targets
 
     @model_validator(mode="after")
     def check_items(self):

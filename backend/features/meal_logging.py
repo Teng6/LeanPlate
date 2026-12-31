@@ -1,5 +1,7 @@
 import base64
 import json
+import threading
+from datetime import datetime
 
 from helpers.ai_client import ask_gemini
 from helpers.USDA_client import search_usda
@@ -9,6 +11,8 @@ from helpers.web_client import SEARCH_TOOL, search_web
 
 from schema import Food, FoodList
 
+# shortcut: works for one server process, use a unique request id column if there are more
+save_lock = threading.Lock()
 
 PROMPT = """You log meals. Return the full list of foods in the meal.
 If there is a photo and text, use both: return the foods in the photo and the foods named in the text.
@@ -65,7 +69,12 @@ def store_photo(photo):
 
 
 def save_meal(meal):
-    return insert_meal(meal)
+    # if the reply got lost, the app sends the same meal and time again, maybe while the first save still runs
+    with save_lock:
+        for saved in select_meals(2):  # 2 days, for a retry just after midnight
+            if datetime.fromisoformat(saved["eaten_at"]) == meal.eaten_at:
+                return saved["id"]
+        return insert_meal(meal)
 
 if __name__ == "__main__":
     print(analyze_meal(None, "1 cup rice and chicken adobo", []))

@@ -7,7 +7,7 @@ import { PlanView, SavedPlanView, usePlan } from "./PlanView";
 import ProgressView from "./ProgressView";
 import SettingsView from "./SettingsView";
 import {
-  CloseIcon, GoalsNotice, SettingsData, SwapIcon, Totals, format, formatCalories, mealSlots, number, slotName,
+  CloseIcon, GoalsNotice, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, number, parseAmount, priceError, slotName,
 } from "./shared";
 
 function CameraIcon() {
@@ -120,6 +120,8 @@ function storePasscode(value: string) {
 async function readResponse(response: Response | null, fallback: string) {
   const data = await response?.json().catch(() => null);
   if (response?.ok && data) return data;
+  // A 422 has a list as detail. The server got the request and refused it.
+  if (Array.isArray(data?.detail)) throw new Error("The server did not accept these values. Check them and try again");
   throw new Error((typeof data?.detail === "string" && data.detail) || fallback);
 }
 
@@ -219,6 +221,8 @@ export default function Home() {
   const passcodeDialogRef = useRef<HTMLDialogElement>(null);
   const searchIdRef = useRef(0);
   const saveLock = useRef(false);
+  // The last try to save. The same content again gets the same time, so the server knows it is a retry.
+  const lastTry = useRef({ content: "", eatenAt: "" });
   const fileInput = useRef<HTMLInputElement>(null);
   const photoDialogRef = useRef<HTMLDialogElement>(null);
   const photoUrlRef = useRef("");
@@ -266,6 +270,12 @@ export default function Home() {
     } else if (response?.status === 401) {
       setPasscodeError(headers["X-Passcode"] ? "Wrong passcode. Try again." : "");
       if (!dialog?.open) dialog?.showModal();
+    } else if (response?.status === 429) {
+      // Too many wrong passcodes: an open dialog stays open and says so.
+      return readResponse(response, fallback).catch((cause: unknown) => {
+        setPasscodeError(errorText(cause, fallback));
+        throw cause;
+      });
     } else if (response) {
       dialog?.close();
     } else {
@@ -357,8 +367,10 @@ export default function Home() {
         weekday: "short",
         month: "short",
         day: "numeric",
+        timeZone: "Asia/Manila",
       }).format(now));
-      setTodayDateTime(now.toISOString().slice(0, 10));
+      // en-CA writes dates as YYYY-MM-DD.
+      setTodayDateTime(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(now));
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
@@ -488,6 +500,7 @@ export default function Home() {
 
   // Clears what belongs to one meal, so the next meal starts clean.
   const resetMeal = () => {
+    lastTry.current = { content: "", eatenAt: "" };
     setConfirmPhoto(null);
     setResultPhotoUrl("");
     setResultPhotoName("");
@@ -586,8 +599,9 @@ export default function Home() {
     if (busy || editIndex !== index) return;
     const target = foods[index];
     const grams = Number(gramsDraft);
-    if (!Number.isFinite(grams) || grams <= 0) {
-      setError("Grams must be more than 0");
+    const invalid = gramsError(grams);
+    if (invalid) {
+      setError(invalid);
       return;
     }
     setLoading(true);
@@ -638,8 +652,9 @@ export default function Home() {
   const addFood = async () => {
     if (!addCandidate) return;
     const grams = Number(addGrams);
-    if (!Number.isFinite(grams) || grams <= 0) {
-      setError("Grams must be more than 0");
+    const invalid = gramsError(grams);
+    if (invalid) {
+      setError(invalid);
       return;
     }
     setLoading(true);
@@ -683,12 +698,16 @@ export default function Home() {
 
   const confirmMeal = async () => {
     if (!foods.length || loading || gramsDirty || saveLock.current) return;
-    const mealPrice = price.trim() ? Number(price) : null;
-    if (mealPrice !== null && (!Number.isFinite(mealPrice) || mealPrice < 0)) {
-      setError("Price must be a number, 0 or more");
+    const mealPrice = price.trim() ? parseAmount(price) : null;
+    const invalid = mealPrice !== null && priceError(price, "Price");
+    if (invalid) {
+      setError(invalid);
       return;
     }
     saveLock.current = true;
+    const photoFile = confirmPhoto && [confirmPhoto.name, confirmPhoto.size, confirmPhoto.lastModified];
+    const content = JSON.stringify([foods, mealSlot, mealPrice, photoFile]);
+    if (lastTry.current.content !== content) lastTry.current = { content, eatenAt: new Date().toISOString() };
     setSaving(true);
     setError("");
     try {
@@ -699,10 +718,10 @@ export default function Home() {
         const photoData = await api("/photos", "Could not upload photo", photoForm);
         photoPath = photoData.photo_path;
       }
-      await api("/meals", "Could not save meal", {
+      await api("/meals", "No reply, so the meal may be saved already. Save again before you change anything", {
         name: foods.map((food) => food.name).join(", "),
         meal_slot: mealSlot,
-        eaten_at: new Date().toISOString(),
+        eaten_at: lastTry.current.eatenAt,
         photo_path: photoPath,
         price: mealPrice,
         items: foods,

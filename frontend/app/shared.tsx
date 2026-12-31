@@ -46,22 +46,28 @@ export function parseInput(value: string) {
 
 // The same limits as backend/schema.py.
 export const MAX_PESOS = 100000;
+const MAX_GRAMS = 10000;
 const MAX_PER_100_G = 1000;
 
-// Plans and foods also take "₱1,500", "1 500" and "12,500.50". Settings and Progress keep parseInput.
+// Plans, foods and the meal price also take "₱1,500", "1 500" and "12,500.50". Settings and Progress keep parseInput.
 export function parseAmount(value: string) {
   const text = value.trim().replace(/^₱\s*/, "");
   return /^(\d+|[1-9]\d{0,2}([,\s]\d{3})+)(\.\d*)?$|^\.\d+$/.test(text) ? Number(text.replace(/[,\s]/g, "")) : NaN;
 }
 
-export function priceError(value: string) {
+export function priceError(value: string, label = "Price per kg") {
   const price = parseAmount(value);
-  return price >= 0 && price <= MAX_PESOS ? "" : `Price per kg must be from 0 to ${formatCalories(MAX_PESOS)}. Type it like 250 or 1,250.50`;
+  return price >= 0 && price <= MAX_PESOS ? "" : `${label} must be from 0 to ${formatCalories(MAX_PESOS)}. Type it like 250 or 1,250.50`;
 }
 
 export function nutritionError(value: string, label: string) {
-  const amount = parseAmount(value);
-  return amount >= 0 && amount <= MAX_PER_100_G ? "" : `${label} must be from 0 to ${formatCalories(MAX_PER_100_G)} per 100 g. Type it like 20 or 2.5`;
+  // Per 100 g, "1,000" is more likely a mistyped 1.000 than one thousand.
+  const amount = value.includes(",") ? NaN : parseAmount(value);
+  return amount >= 0 && amount <= MAX_PER_100_G ? "" : `${label} must be from 0 to ${MAX_PER_100_G} per 100 g. Type it like 20 or 2.5`;
+}
+
+export function gramsError(grams: number) {
+  return grams > 0 && grams <= MAX_GRAMS ? "" : `Grams must be more than 0 and at most ${formatCalories(MAX_GRAMS)}`;
 }
 
 const KG_PER_LB = 0.45359237;

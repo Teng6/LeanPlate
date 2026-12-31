@@ -1,6 +1,7 @@
 import json
 import random
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import get_args
@@ -29,6 +30,9 @@ from schema import MealSlot
 
 SLOTS = get_args(MealSlot)
 MEALS_PER_SLOT = {"low": 2, "medium": 4, "high": 7}
+
+# shortcut: works for one server process, use a unique request id column if there are more
+save_lock = threading.Lock()
 
 PROMPT = """You write home-cooked Filipino meals for one person.
 All grams, nutrition numbers and prices are for raw food as bought, never cooked: per 100 g, uncooked rice has about 365 kcal, not 130, and skinless chicken breast about 120 kcal and 22 g protein, not 165 and 31.
@@ -278,8 +282,15 @@ def read_answer(answer, counts, kept, disliked, strict):
 
 def is_cooked(food):
     # grams are raw, so cooked numbers would make the user buy and eat far too much rice
-    cooked_rice = food.name.lower().strip().endswith("rice") and food.calories < 300
-    return cooked_rice or re.search(r"(?<!not )(?<!pre-)\bcooked\b", food.usda_search.lower())
+    found = set(words(f"{food.name} {food.usda_search}"))
+    rice = found & set(words("rice bigas kanin sinandomeng dinorado jasmine"))
+    chicken = found & set(words("chicken manok"))
+    # rice vinegar, rice wine and vegetable "rice" have fewer calories or carbs, rice cakes have more calories
+    cooked_rice = rice and 80 <= food.calories < 180 and food.carbs >= 15
+    cooked_chicken = chicken and food.protein > 24  # raw is at most about 23
+    # "fully cooked" ham is sold that way
+    cooked_search = re.search(r"(?<!not )(?<!pre-)(?<!fully[ -])\bcooked\b", food.usda_search.lower())
+    return cooked_rice or cooked_chicken or cooked_search
 
 
 def is_same_food(result, food):
@@ -450,8 +461,7 @@ def generate_plan(budget, slots, variety, mode, locks, last_plan):
     return make_reply(fit_to_targets(items, daily, locks), locks, daily)
 
 
-def swap_food(plan, locks, old_food, new_food):
-    daily = get_daily()
+def swap_food(plan, locks, old_food, new_food, targets):
     places = [i for i, item in enumerate(plan) if item["name"] == old_food and i not in locks]
     if not places:
         raise HTTPException(400, "That food is locked or not in the plan")
@@ -466,18 +476,43 @@ def swap_food(plan, locks, old_food, new_food):
 
     days = {plan[i]["day"] for i in places}
     other_days = [i for i, item in enumerate(plan) if item["day"] not in days]
-    return make_reply(fit_to_targets(items, daily, [*locks, *other_days]), locks, daily)
+    return make_reply(fit_to_targets(items, targets, [*locks, *other_days]), locks, targets)
+
+
+def is_same_plan(saved, new):
+    def sort(items):
+        keys = ("day", "meal_slot", "dish", "name", "grams", *NUTRIENTS, "price")
+        return sorted([item[key] for key in keys] for item in items)
+
+    def is_close(old, new):
+        # the database may round numbers
+        return all(abs(a - b) < 1 for a, b in zip(old, new))
+
+    old_items, new_items = sort(saved["plan_items"]), sort(new["items"])
+    numbers = ("weekly_budget", *(f"daily_{key}" for key in NUTRIENTS))
+    return (
+        all(saved[key] == new[key] for key in ("meal_slots", "variety"))
+        and is_close([saved[key] for key in numbers], [new[key] for key in numbers])
+        and len(old_items) == len(new_items)
+        and all(a[:4] == b[:4] and is_close(a[4:], b[4:]) for a, b in zip(old_items, new_items))
+    )
 
 
 def save_plan(plan):
-    daily = get_daily()
-    return insert_plan({
+    new = {
         "weekly_budget": plan.budget,
         "meal_slots": plan.slots,
         "variety": plan.variety,
-        **{f"daily_{key}": value for key, value in daily.items()},
+        **{f"daily_{key}": value for key, value in plan.targets.model_dump().items()},
         "items": [item.model_dump() for item in plan.items],
-    })
+    }
+    # if the reply got lost, the app sends the same plan again, maybe while the first save still runs
+    with save_lock:
+        newest = select_plans()[:1]
+        saved = newest and select_plan(newest[0]["id"])
+        if saved and is_same_plan(saved, new):
+            return saved["id"]
+        return insert_plan(new)
 
 
 def list_plans():

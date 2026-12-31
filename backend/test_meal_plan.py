@@ -2,7 +2,9 @@
 import io
 import json
 import os
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
 
@@ -31,8 +33,12 @@ CHICKEN = {
     "grams": 150, "calories": 258, "protein": 31, "carbs": 0, "fats": 14, "price": 30.2,
 }
 ITEMS = [RICE, CHICKEN, {**RICE, "day": 2, "meal_slot": "dinner"}]
-PLAN = {"budget": 1500, "slots": ["lunch", "dinner"], "variety": "low", "items": ITEMS}
 DAILY = {"calories": 2200, "protein": 120, "carbs": 293, "fats": 61}
+PLAN = {"budget": 1500, "slots": ["lunch", "dinner"], "variety": "low", "items": ITEMS, "targets": DAILY}
+BAD_TARGETS = (
+    None, {}, {**DAILY, "fats": None}, {**DAILY, "calories": -1}, {**DAILY, "protein": 100001},
+    {**DAILY, "carbs": float("inf")}, {**DAILY, "carbs": float("nan")},
+)
 PLAN_ROW = {
     "weekly_budget": 1500, "meal_slots": ["lunch", "dinner"], "variety": "low",
     "daily_calories": 2200, "daily_protein": 120, "daily_carbs": 293, "daily_fats": 61,
@@ -188,28 +194,80 @@ class FoodsTest(ApiTest):
 class PlansTest(ApiTest):
     def test_save(self):
         with (
-            patch.object(meal_planning, "get_settings", return_value={"daily": DAILY}),
+            # the plan keeps the targets it was made for, even if the goals changed
+            patch.object(meal_planning, "get_settings", return_value={"daily": {**DAILY, "calories": 1500}}),
             patch.object(data_access, "db") as db,
         ):
+            db.table.return_value.select.return_value.order.return_value.execute.return_value.data = []
             db.rpc.return_value.execute.return_value.data = 7
             self.check(self.client.post("/meal-plans", json=PLAN), 200, {"plan_id": 7})
         db.rpc.assert_called_once_with("save_plan", {"p_plan": PLAN_ROW, "p_items": ITEMS})
-        db.table.assert_not_called()
+        # 2200.0 would not fit a whole number column
+        self.assertIs(type(db.rpc.call_args.args[1]["p_plan"]["daily_calories"]), int)
 
-    def test_save_without_goals(self):
-        with (
-            patch.object(meal_planning, "get_settings", return_value={"daily": None}),
-            patch.object(meal_planning, "insert_plan") as insert_plan,
+    def fake_plans(self):
+        """Stands in for the plan tables, newest plan first."""
+        plans = []
+
+        def insert_plan(plan):
+            numbers = ("grams", "calories", "protein", "carbs", "fats", "price")
+            items = [{**item, **{key: round(item[key]) for key in numbers}} for item in reversed(plan["items"])]
+            row = {key: value for key, value in plan.items() if key != "items"}
+            plans.insert(0, {"id": len(plans) + 1, **row, "plan_items": items})
+            return plans[0]["id"]
+
+        for name, function in (
+            ("insert_plan", insert_plan),
+            ("select_plans", lambda: [{"id": plan["id"]} for plan in plans]),
+            ("select_plan", lambda plan_id: next((plan for plan in plans if plan["id"] == plan_id), None)),
         ):
-            self.check(self.client.post("/meal-plans", json=PLAN), 409, {"detail": "Set your goals first"})
-        insert_plan.assert_not_called()
+            fake = patch.object(meal_planning, name, function)
+            fake.start()
+            self.addCleanup(fake.stop)
+        return plans
+
+    def test_save_again(self):
+        plans = self.fake_plans()
+        # the same food twice in a meal, and grams that the database rounds
+        plan = {**PLAN, "items": [*ITEMS, {**RICE, "grams": 200}, {**CHICKEN, "day": 3, "grams": 99.6}]}
+        for _ in range(2):
+            self.check(self.client.post("/meal-plans", json=plan), 200, {"plan_id": 1})
+        self.assertEqual(len(plans), 1)
+
+        first, *rest = plan["items"]
+        for i, change in enumerate((
+            {"budget": 1600}, {"slots": ["lunch"]}, {"items": rest}, {"variety": "high"},
+            *({"targets": {**DAILY, key: DAILY[key] + 1}} for key in DAILY),
+            *({"items": [{**first, **new}, *rest]} for new in (
+                {"day": 5}, {"meal_slot": "snack"}, {"dish": "x"}, {"name": "x"}, {"grams": 85},
+                *({key: first[key] + 1} for key in ("price", "calories", "protein", "carbs", "fats")),
+            )),
+        )):
+            with self.subTest(str(change)[:100]):
+                self.check(self.client.post("/meal-plans", json={**plan, **change}), 200, {"plan_id": i + 2})
+        # only the newest plan counts
+        self.check(self.client.post("/meal-plans", json=plan), 200, {"plan_id": 20})
+
+    def test_save_again_while_the_first_save_runs(self):
+        plans = self.fake_plans()
+        insert_plan = meal_planning.insert_plan
+
+        def slow_insert(plan):
+            time.sleep(0.2)
+            return insert_plan(plan)
+
+        with patch.object(meal_planning, "insert_plan", slow_insert), ThreadPoolExecutor(3) as pool:
+            replies = list(pool.map(lambda _: self.client.post("/meal-plans", json=PLAN).json(), range(3)))
+        self.assertEqual((replies, len(plans)), ([{"plan_id": 1}] * 3, 1))
 
     def test_bad_plans(self):
         plans = [{**PLAN, **change} for change in (
             {"budget": 0}, {"budget": float("inf")}, {"budget": None}, {"budget": 100001},
             {"slots": []}, {"slots": ["lunch", "lunch"]}, {"slots": ["brunch"]},
             {"variety": "x"}, {"items": []}, {"items": [RICE] * 1001},
+            *({"targets": targets} for targets in BAD_TARGETS),
         )]
+        plans.append({key: value for key, value in PLAN.items() if key != "targets"})
         plans += [{**PLAN, "items": [{**RICE, **change}]} for change in (
             {"day": 0}, {"day": 8}, {"day": 1.5}, {"meal_slot": None}, {"meal_slot": "brunch"},
             {"dish": None}, {"name": None}, {"grams": 0}, {"calories": -1}, {"protein": -1},
@@ -470,7 +528,7 @@ class GenerateTest(ApiTest):
              change(items=[{"name": "Rice", "grams": 0}, {"name": "Tofu", "grams": -5}]), one),
             ("no good lunch", {**good, "meals": good["meals"][2:]}, None),
             ("cooked food", {**good, "foods": [{**AI_FOODS[0], "usda_search": "rice cooked"}, *AI_FOODS[1:]]}, None),
-            ("cooked numbers", {**good, "foods": [{**AI_FOODS[0], "calories": 299}, *AI_FOODS[1:]]}, None),
+            ("cooked numbers", {**good, "foods": [{**AI_FOODS[0], "calories": 179}, *AI_FOODS[1:]]}, None),
         ):
             with self.subTest(name):
                 # the first answer must be right
@@ -511,12 +569,62 @@ class GenerateTest(ApiTest):
         self.assertEqual(list(meal_planning.AiPlan.model_json_schema()["properties"]), ["meals", "foods"])
 
     def test_foods_with_rice_in_the_name(self):
-        for name, calories in (("Rice noodles", 110), ("Rice vinegar", 18), ("Brown rice", 367)):
-            plan = ai_plan(2, foods=[*AI_FOODS, ai_food(name, calories, 2, 24, 0, 90)])
+        for name, calories, carbs in (("Rice noodles", 364, 80), ("Rice vinegar", 18, 0), ("Brown rice", 367, 76)):
+            plan = ai_plan(2, foods=[*AI_FOODS, ai_food(name, calories, 2, carbs, 0, 90)])
             plan["meals"][0]["items"].append({"name": name, "grams": 50})
             self.answer(plan)
             with self.subTest(name):
                 self.assertEqual(self.post().status_code, 200)
+
+    def test_is_cooked(self):
+        for cooked, name, calories, protein, carbs, search in (
+            (True, "Rice", 130, 2.7, 28, "rice white"),
+            (True, "Rice (white)", 130, 2.7, 28, "white, long-grain"),
+            (True, "Sinandomeng", 130, 2.7, 28, "rice white long-grain raw"),
+            (True, "Garlic rice", 168, 3, 30, "rice"),
+            (True, "Malagkit", 97, 2, 21, "rice glutinous"),
+            (True, "Rice", 80, 2, 15, "rice"),
+            (True, "Rice noodles", 108, 1.8, 24, "rice noodles"),
+            (True, "Chicken breast", 165, 31, 0, "chicken breast"),
+            (True, "Chicken thigh", 179, 24.8, 0, "chicken thigh raw"),
+            (True, "Pork loin", 200, 27, 0, "pork loin cooked"),
+            (True, "Kanin", 130, 2.7, 28, "white long-grain"),
+            (True, "Bigas", 130, 2.7, 28, "white long-grain"),
+            (True, "Dinorado", 130, 2.7, 28, "white long-grain"),
+            (True, "Jasmine", 130, 2.7, 28, "white long-grain"),
+            (True, "Sinandomeng", 130, 2.7, 28, "white long-grain"),
+            (True, "Manok", 165, 31, 0, "breast meat"),
+            (True, "Pecho", 165, 31, 0, "chicken breast"),
+            (False, "Bigas", 365, 7, 80, "rice white raw"),
+            (False, "Jasmine rice", 356, 7, 79, "rice jasmine raw"),
+            (False, "Jasmine tea", 1, 0, 0.2, "tea jasmine"),
+            (False, "Manok", 120, 22.5, 0, "chicken breast raw"),
+            (False, "Itlog", 143, 12.6, 0.7, "egg chicken whole raw"),
+            (False, "Rice", 365, 7, 80, "rice white raw"),
+            (False, "Rice", 180, 7, 66, "rice"),
+            (False, "Puto", 230, 4, 50, "rice cake"),
+            (False, "Suman", 220, 4, 48, "rice cake"),
+            (False, "Bibingka", 280, 5, 45, "rice cake"),
+            (False, "Kutsinta", 190, 2, 45, "rice cake"),
+            (False, "Malagkit", 370, 6.8, 82, "rice glutinous raw"),
+            (False, "Rice flour", 366, 6, 80, "rice flour white"),
+            (False, "Bihon", 364, 6, 80, "rice noodles dry"),
+            (False, "Rice vinegar", 18, 0, 0, "vinegar rice"),
+            (False, "Rice wine", 134, 0.5, 5, "rice wine"),
+            (False, "Cauliflower rice", 25, 1.9, 5, "cauliflower raw"),
+            (False, "Shirataki rice", 10, 0, 3, "shirataki"),
+            (False, "Licorice", 200, 0, 50, "licorice"),
+            (False, "Chicken breast", 120, 23, 0, "chicken breast raw"),
+            (False, "Chicken liver", 119, 17, 0.7, "chicken liver raw"),
+            (False, "Chicken cubes", 198, 15, 23, "bouillon chicken"),
+            (False, "Tuna", 130, 29, 0, "tuna raw"),
+            (False, "Ham", 145, 21, 1.5, "ham fully cooked"),
+            (False, "Ham", 145, 21, 1.5, "ham, fully-cooked"),
+            (False, "Ham", 145, 21, 1.5, "ham raw"),
+        ):
+            with self.subTest(f"{name}, {calories}, {search}"):
+                food = meal_planning.AiFood(**ai_food(name, calories, protein, carbs, 0, 90, search))
+                self.assertEqual(bool(meal_planning.is_cooked(food)), cooked)
 
     def test_own_cooked_food(self):
         for name, search, calories in (("Garlic rice", "rice", 168), ("Cooked rice", "rice white cooked", 130)):
@@ -563,10 +671,14 @@ class GenerateTest(ApiTest):
                 meal_planning.AiPlan.model_validate(plan)
 
     def test_highest_numbers_can_be_saved(self):
-        limits = [ai_food(name, 1000, 1000, 1000, 1000, 100000) for name in ("Rice", "Chicken thigh", "Cooking oil", "Kangkong")]
+        limits = [ai_food(name, 1000, 1000, 1000, 1000, 100000) for name in ("Rice", "Cooking oil", "Kangkong")]
+        limits.append(ai_food("Chicken thigh", 1000, 24, 1000, 1000, 100000))  # more protein is cooked chicken
         self.answer(ai_plan(2, foods=limits))
         items = self.plan()["items"]
-        with patch.object(meal_planning, "insert_plan", return_value=1):
+        with (
+            patch.object(meal_planning, "select_plans", return_value=[]),
+            patch.object(meal_planning, "insert_plan", return_value=1),
+        ):
             self.check(self.client.post("/meal-plans", json={**PLAN, "items": items}), 200, {"plan_id": 1})
 
     def test_small_mistakes_are_fixed(self):
@@ -700,16 +812,14 @@ class GenerateTest(ApiTest):
 
     def test_no_goals(self):
         self.fakes["get_settings"].return_value = {"daily": None}
-        error = {"detail": "Set your goals first"}
-        self.check(self.post(), 409, error)
-        self.check(self.post("swap", items=ITEMS, locks=[], old_food="Rice", new_food=SWAP), 409, error)
+        self.check(self.post(), 409, {"detail": "Set your goals first"})
         self.ai.assert_not_called()
 
     def test_database_down(self):
         self.fakes["select_foods"].side_effect = RuntimeError("db down")
         self.check(self.post(), 502, {"detail": "Could not make the plan"})
-        self.fakes["get_settings"].side_effect = RuntimeError("db down")
-        response = self.post("swap", items=ITEMS, locks=[], old_food="Rice", new_food=SWAP)
+        with patch.object(main, "swap_food", side_effect=RuntimeError("broken")):
+            response = self.post("swap", items=ITEMS, locks=[], old_food="Rice", new_food=SWAP, targets=DAILY)
         self.check(response, 502, {"detail": "Could not swap the food"})
 
     def test_bad_requests(self):
@@ -720,14 +830,23 @@ class GenerateTest(ApiTest):
         ):
             with self.subTest(str(change)[:200]):
                 self.assertEqual(self.post(**change).status_code, 422)
-        good = {"items": ITEMS, "locks": [], "old_food": "Rice", "new_food": SWAP}
+        good = {"items": ITEMS, "locks": [], "old_food": "Rice", "new_food": SWAP, "targets": DAILY}
+        self.assertEqual(self.post("swap", **good).status_code, 200)
+        del good["targets"]
+        self.assertEqual(self.post("swap", **good).status_code, 422)
+        good["targets"] = DAILY
         for change in (
             {"items": []}, {"locks": [3]}, {"old_food": None}, {"new_food": {**SWAP, "name": " "}},
             {"new_food": {**SWAP, "price_per_kg": None}}, {"new_food": {**SWAP, "calories": -1}},
             {"new_food": {**SWAP, "price_per_kg": 100001}}, {"new_food": {**SWAP, "calories": 1001}},
+            *({"targets": targets} for targets in BAD_TARGETS),
         ):
             with self.subTest(str(change)[:200]):
-                self.assertEqual(self.post("swap", **{**good, **change}).status_code, 422)
+                response = self.client.post(
+                    "/meal-plans/swap", content=json.dumps({**good, **change}),
+                    headers={"Content-Type": "application/json"},
+                )
+                self.assertEqual(response.status_code, 422)
         self.ai.assert_not_called()
 
 
@@ -735,15 +854,15 @@ SWAP = {"name": "Pasta", "calories": 365, "protein": 12, "carbs": 75, "fats": 1.
 
 
 class SwapTest(ApiTest):
-    def swap(self, new_food=SWAP, items=ITEMS, locks=(), old_food="Rice", fit=False):
+    def swap(self, new_food=SWAP, items=ITEMS, locks=(), old_food="Rice", fit=False, targets=DAILY):
         """Without fit, the reply shows the sizes before the day is fitted."""
         fake = {} if fit else {"side_effect": lambda items, daily, locks: items}
         with (
-            patch.object(meal_planning, "get_settings", return_value={"daily": DAILY}),
+            patch.object(meal_planning, "get_settings", return_value={"daily": {**DAILY, "calories": 1500}}),
             patch.object(meal_planning, "fit_to_targets", wraps=meal_planning.fit_to_targets, **fake),
         ):
             return self.client.post("/meal-plans/swap", json={
-                "items": items, "locks": list(locks), "old_food": old_food, "new_food": new_food,
+                "items": items, "locks": list(locks), "old_food": old_food, "new_food": new_food, "targets": targets,
             })
 
     def test_unlocked_places_only(self):
@@ -771,6 +890,13 @@ class SwapTest(ApiTest):
         self.assertEqual([plan["items"][1], plan["items"][3]], [CHICKEN, items[3]])
         self.assertNotEqual(plan["items"][0]["grams"], 80)
         self.assertEqual(plan["locks"], [1])
+
+    def test_draft_targets_are_used(self):
+        big, small = (
+            self.swap(fit=True, targets={**DAILY, "calories": calories}).json() for calories in (3000, 500)
+        )
+        self.assertEqual((big["targets"]["calories"], small["targets"]["calories"]), (3000, 500))
+        self.assertGreater(big["items"][0]["grams"], small["items"][0]["grams"])
 
     def test_not_found(self):
         error = {"detail": "That food is locked or not in the plan"}

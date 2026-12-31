@@ -104,7 +104,7 @@ export function usePlan({ api, onStatus, onSaved }: { api: Api; onStatus: (text:
     "swap",
     "/meal-plans/swap",
     "Could not swap the food",
-    { items: draft.items, locks: draft.locks, old_food, new_food },
+    { items: draft.items, targets: draft.targets, locks: draft.locks, old_food, new_food },
     (reply) => {
       setDraft({ ...draft, ...(reply as Reply) });
       onStatus(`${old_food} is now ${new_food.name}.`);
@@ -112,7 +112,7 @@ export function usePlan({ api, onStatus, onSaved }: { api: Api; onStatus: (text:
     [old_food, new_food],
   );
 
-  const save = () => draft && void run("save", "/meal-plans", "Could not save the plan", { ...draft.inputs, items: draft.items }, (reply) => {
+  const save = () => draft && void run("save", "/meal-plans", "Could not save the plan", { ...draft.inputs, items: draft.items, targets: draft.targets }, (reply) => {
     setDraft(null);
     onStatus("Plan saved.");
     onSaved((reply as { plan_id: number }).plan_id);

@@ -23,6 +23,8 @@ The screens talk only to the backend. Only the backend holds secret keys.
 - Nothing is saved until the user confirms.
 - A meal and its foods are saved together by the SQL function `save_meal`. If one part fails, nothing is saved.
 - Every endpoint needs the shared passcode in the `X-Passcode` header. It must match `DEMO_PASSCODE` on the server. Wrong or missing: 401. Not set on the server: 503.
+- After 20 different wrong passcodes in 15 minutes from one address: 429, even for the right passcode, until the old tries are 15 minutes old. IPv6 addresses with the same first 64 bits count as one. The same wrong passcode counts once, and an empty one is not counted.
+- Limits: a food in a meal may have at most 10000 g, 10000 kcal and 10000 g of each macro. A meal price may be at most 100000. Above that: 422.
 - Photos must be JPEG, PNG or WebP, and 10 MB or smaller.
 - Packaged-food numbers use saved foods when available, then web search, then an AI estimate.
 - Days follow Philippine time.
@@ -31,6 +33,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 
 - Meal plan numbers: saved foods, then USDA if its calories are close to the AI guess, then the AI guess. Prices: saved prices, then the AI's price based on a web search.
 - A plan is a flat list of items. `locks` are positions in that list.
+- A plan keeps the `targets` it was made for. Swap and save get them from the app, so a goal changed later does not matter. Generate and reshuffle use the current goals.
 
 ## Tables
 | Table | Columns |
@@ -69,15 +72,15 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | GET /foods/search | Find a food in USDA. |
 | POST /foods/scale | Food and grams. Returns new numbers. |
 | POST /photos | Save the photo on confirm. |
-| POST /meals | Save the confirmed meal. |
-| GET /today | Today's totals. |
+| POST /meals | Save the confirmed meal. A meal with exactly the same `eaten_at` as one from today or yesterday is the same try: it returns that id and saves nothing. The app reuses the time only for an unchanged retry. |
+| GET /today | Today's totals. Meals dated after today are not counted. |
 
 ### Meal plan and foods
 | Endpoint | What it does |
 |---|---|
 | POST /meal-plans/generate | Budget, slots, variety, mode (`new` or `reshuffle`), locks, last plan. Returns a 7-day plan. Reshuffle makes no AI call. Saves nothing. |
-| POST /meal-plans/swap | Swap a food, get new numbers. Saves nothing. |
-| POST /meal-plans | Confirm and save. |
+| POST /meal-plans/swap | Swap a food, get new numbers. Needs the plan's `targets`. Saves nothing. |
+| POST /meal-plans | Confirm and save. Needs the plan's `targets`. Sending the newest saved plan again returns its id and saves nothing. |
 | GET /meal-plans | List saved plans. |
 | GET /meal-plans/{id} | Plan and shopping list. |
 | DELETE /meal-plans/{id} | Delete a plan. |
@@ -101,7 +104,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 `analyze_meal(photo, text, current_foods)`, `search_food(query)`, `scale_food(food, grams)`, `store_photo(photo)`, `save_meal(meal)`, `get_today()`
 
 ### Meal planning
-`generate_plan(budget, slots, variety, mode, locks, last_plan)`, `keep_locks(new_plan, last_plan, locks, disliked)`, `arrange_days(items, locks)`, `swap_food(plan, locks, old_food, new_food)`, `save_plan(plan)`, `list_plans()`, `get_plan(plan_id)`, `delete_plan(plan_id)`, `list_foods()`, `add_food(food)`, `update_food(food_id, food)`, `delete_food(food_id)`
+`generate_plan(budget, slots, variety, mode, locks, last_plan)`, `keep_locks(new_plan, last_plan, locks, disliked)`, `arrange_days(items, locks)`, `swap_food(plan, locks, old_food, new_food, targets)`, `save_plan(plan)`, `list_plans()`, `get_plan(plan_id)`, `delete_plan(plan_id)`, `list_foods()`, `add_food(food)`, `update_food(food_id, food)`, `delete_food(food_id)`
 
 ### Settings and progress
 `get_settings()`, `save_settings(settings)`, `get_history(days)`, `get_weights(days)`, `add_weight(weight_kg)`
@@ -121,6 +124,6 @@ The screens talk only to the backend. Only the backend holds secret keys.
 
 ## Risk
 - No logins yet, only one shared passcode. Anyone who has it can see and add all meals and use up the Gemini limit.
-- There is no limit on wrong tries, so use a long, random passcode. Change it if it leaks.
+- The limit on wrong tries is per address and is lost when the server restarts, so still use a long, random passcode. Change it if it leaks.
 - `/docs` and `/openapi.json` open without the passcode. They show the list of endpoints, not data.
 - If saving the meal fails after the photo was uploaded, the photo stays in the bucket until cleanup deletes it after 1 week.

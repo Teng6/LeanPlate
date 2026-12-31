@@ -22,6 +22,7 @@ def select_meals(days):
         db.table("meals")
         .select("*, food_items(*)")
         .gte("eaten_at", first_day(days))
+        .lt("eaten_at", first_day(0))  # tomorrow
         .execute()
         .data
     )
