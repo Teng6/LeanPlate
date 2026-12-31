@@ -132,7 +132,7 @@ Numbers in totals and macro values use tabular numerals.
 
 ## Layout
 
-The app centers the experience in a single column capped at 560px on desktop. The existing phone layout uses 20px page padding, with 12px side padding at widths below 381px. Home orders content as today's analytics, “Start a chat,” Upload meal photo and Search food actions, then the composer. Chat replaces analytics with a back-arrow header and the user's submitted message, followed by loading, error, or meal-result content.
+The app centers the experience in a single column capped at 560px on desktop. The existing phone layout uses 20px page padding, with 12px side padding at widths below 381px. Home orders content as today's analytics, “Start a chat,” Upload meal photo (on phones it asks: take or choose a photo) and Search food actions, then the composer. Chat replaces analytics with a back-arrow header and the user's submitted message, followed by loading, error, or meal-result content.
 
 The whole page scrolls; chat has no nested scroll container. Bottom space is reserved so the fixed composer does not cover content. It is raised at least 24px plus the device safe-area inset and remains capped at 560px. A selected image previews at 56x56px above the text field; a compact X at the preview's top-right removes it.
 

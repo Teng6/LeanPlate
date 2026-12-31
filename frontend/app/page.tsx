@@ -217,6 +217,7 @@ export default function Home() {
   const searchIdRef = useRef(0);
   const saveLock = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const photoDialogRef = useRef<HTMLDialogElement>(null);
   const photoUrlRef = useRef("");
   const messagePhotoUrlsRef = useRef<string[]>([]);
   const messageIdRef = useRef(0);
@@ -381,6 +382,20 @@ export default function Home() {
     window.history.replaceState({ leanPlateView: "home" }, "", url);
     setIsChat(false);
     setEditIndex(null);
+  };
+
+  // The click must stay in the same tap, or browsers block the picker.
+  const openPhoto = (camera: boolean) => {
+    photoDialogRef.current?.close();
+    if (camera) fileInput.current?.setAttribute("capture", "environment");
+    else fileInput.current?.removeAttribute("capture");
+    fileInput.current?.click();
+  };
+
+  // Computers ignore capture, so they go straight to the file picker.
+  const uploadPhoto = () => {
+    if (window.matchMedia("(pointer: coarse)").matches) photoDialogRef.current?.showModal();
+    else openPhoto(false);
   };
 
   const choosePhoto = (event: ChangeEvent<HTMLInputElement>) => {
@@ -716,7 +731,7 @@ export default function Home() {
             <p>Snap your plate or type what you ate to break down calories and macros.</p>
           </div>
           <div className="empty-actions">
-            <button className="empty-action" type="button" onClick={() => fileInput.current?.click()}>
+            <button className="empty-action" type="button" onClick={uploadPhoto}>
               <CameraIcon />
               <span>Upload meal photo</span>
             </button>
@@ -987,6 +1002,22 @@ export default function Home() {
         </div>
       </form>
       <input ref={fileInput} className="hidden-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={choosePhoto} />
+      <dialog
+        ref={photoDialogRef}
+        className="passcode-dialog"
+        aria-labelledby="photo-title"
+        onClick={(event) => {
+          // The form fills the dialog, so only a backdrop tap targets the dialog itself.
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        <form method="dialog">
+          <h2 id="photo-title">Add meal photo</h2>
+          <button type="button" onClick={() => openPhoto(true)}><CameraIcon />Take photo</button>
+          <button className="secondary" type="button" onClick={() => openPhoto(false)}><ImageIcon />Choose photo</button>
+          <button className="secondary" type="submit">Cancel</button>
+        </form>
+      </dialog>
       <dialog ref={passcodeDialogRef} className="passcode-dialog" aria-labelledby="passcode-title">
         <form onSubmit={submitPasscode}>
           <h2 id="passcode-title">Enter passcode</h2>
