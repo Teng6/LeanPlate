@@ -51,8 +51,11 @@ The screens talk only to the backend. Only the backend holds secret keys.
 - Maintenance: Mifflin-St Jeor, times activity (sedentary 1.2, light 1.375, moderate 1.55, heavy 1.725).
 - Cut: minus 500. Bulk: plus 300.
 - Protein: 1.6 g per kg. Fat: 25% of calories. Carbs: the rest.
-- Weight used: 7-day average of weigh-ins.
-- Weekly target is calculated, not saved.
+- Weight used: average of weigh-ins from the last 7 days. If there are none, the weight in settings.
+- Minimum calories, for both goals: 1200 female, 1500 male. Fat and carbs use the final calories.
+- Results are whole numbers. Carbs never go below 0.
+- Weekly target is daily times 7. It is calculated, not saved.
+- `weight_kg` in settings is always the latest weight. The weigh-in is saved before the settings, so trying again after an error cannot lose it.
 
 ## Endpoints
 ### Meal logging
@@ -82,11 +85,11 @@ The screens talk only to the backend. Only the backend holds secret keys.
 ### Settings, progress, cleanup
 | Endpoint | What it does |
 |---|---|
-| GET /settings | Info, daily targets, weekly target. |
-| PUT /settings | Save info, goal, units. Also adds a weigh-in. |
-| GET /history?days=7 or 30 | Calories, macros, money spent per day. |
-| GET /weights?days=7 or 30 | Weigh-ins. |
-| POST /weights | Add a weigh-in. |
+| GET /settings | Info, daily targets, weekly target. All null if never saved. |
+| PUT /settings | Save info, goal, units. Returns the same as GET. Adds a weigh-in on the first save or when the weight changes. |
+| GET /history?days=7 or 30 | Calories, macros, money spent per day. One entry per day, oldest first, ending today. Empty days are 0. Other `days` values: 422. |
+| GET /weights?days=7 or 30 | Weigh-ins, oldest first. Other `days` values: 422. |
+| POST /weights | Add a weigh-in (30 to 300 kg). Also updates the weight in settings, if saved. |
 | POST /cleanup | Delete photos older than 1 week. Needs the passcode and the cleanup key (`X-Cleanup-Key` header, must match `CLEANUP_KEY` on the server). Returns how many were deleted. GitHub runs it daily. |
 
 ## Functions

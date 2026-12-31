@@ -1,5 +1,6 @@
 # Run: python -m unittest test_backend
 import io
+import json
 import os
 import unittest
 from contextlib import redirect_stdout
@@ -22,18 +23,24 @@ with (
     patch("supabase.create_client"),
 ):
     import main
-    from features import cleanup
+    from features import cleanup, progress, settings as settings_feature
     from helpers import USDA_client, ai_client, data_access, web_client
 
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 
 from helpers.food_numbers import add_up, scale_food
+from helpers.targets import average_weight, calc_targets
 from redact import redact
-from schema import Food, Meal
+from schema import Food, Meal, Settings
 
 RICE = {"name": "rice", "grams": 100, "calories": 130, "protein": 2.7, "carbs": 28, "fats": 0.3}
 MEAL = {"name": "Lunch", "meal_slot": "lunch", "eaten_at": "2026-01-01T12:00:00+08:00", "items": [RICE]}
+SETTINGS = {
+    "sex": "male", "age": 30, "height_cm": 180, "weight_kg": 80,
+    "activity": "moderate", "goal": "cut", "height_unit": "cm", "weight_unit": "kg",
+}
+CUT = {"calories": 2259, "protein": 128, "carbs": 295, "fats": 63}
 ORIGIN = "http://localhost:3000"
 
 
@@ -222,6 +229,179 @@ class CleanupTest(unittest.TestCase):
             cleanup.cleanup_photos()
 
 
+class TargetsTest(unittest.TestCase):
+    def test_calc_targets(self):
+        woman = {**SETTINGS, "sex": "female", "age": 25, "height_cm": 160, "weight_kg": 60, "activity": "light"}
+        small = {**woman, "age": 60, "height_cm": 150, "weight_kg": 45, "activity": "sedentary"}
+        cases = [
+            # (800 + 1125 - 150 + 5) * 1.55 = 2759
+            (SETTINGS, (2259, 128, 295, 63)),
+            ({**SETTINGS, "goal": "bulk"}, (3059, 128, 446, 85)),
+            # (600 + 1000 - 125 - 161) * 1.375 = 1806.75
+            (woman, (1307, 96, 150, 36)),
+            ({**woman, "goal": "bulk"}, (2107, 96, 298, 59)),
+            # (450 + 937.5 - 300 - 161) * 1.2 = 1111.8, so a cut is 612: use the minimum
+            (small, (1200, 72, 154, 33)),
+            # (450 + 937.5 - 300 + 5) * 1.2 = 1311, so a cut is 811: use the minimum
+            ({**small, "sex": "male"}, (1500, 72, 208, 42)),
+            ({**small, "sex": "male", "goal": "bulk"}, (1611, 72, 230, 45)),
+            # (300 + 625 - 500 - 161) * 1.2 = 316.8, so even a bulk is 617
+            ({**small, "age": 100, "height_cm": 100, "weight_kg": 30, "goal": "bulk"}, (1200, 48, 178, 33)),
+        ]
+        for person, numbers in cases:
+            with self.subTest(person):
+                targets = calc_targets(person)
+                self.assertEqual(targets, dict(zip(("calories", "protein", "carbs", "fats"), numbers)))
+                self.assertTrue(all(type(value) is int for value in targets.values()))
+
+    def test_average_weight(self):
+        self.assertEqual(average_weight([{"weight_kg": 80}, {"weight_kg": 81}]), 80.5)
+        self.assertIsNone(average_weight([]))
+
+
+class FakeDb:
+    """Stands in for the data access functions and remembers the calls."""
+
+    def __init__(self, test, settings=None, weights=()):
+        self.settings = settings
+        self.weights = list(weights)
+        self.calls = []
+        self.fail_upsert = False
+        for name in ("select_settings", "upsert_settings", "select_weights", "insert_weight"):
+            for module in (settings_feature, progress):
+                fake = patch.object(module, name, getattr(self, name))
+                fake.start()
+                test.addCleanup(fake.stop)
+
+    def select_settings(self):
+        return self.settings
+
+    def upsert_settings(self, settings):
+        self.calls.append("settings")
+        if self.fail_upsert:
+            raise RuntimeError("db down")
+        self.settings = settings
+
+    def select_weights(self, days):
+        return self.weights
+
+    def insert_weight(self, weight_kg):
+        self.calls.append("weight")
+        self.weights.append({"weight_kg": weight_kg, "logged_at": "2026-01-10T00:00:00+00:00"})
+
+
+class SettingsTest(unittest.TestCase):
+    def test_never_saved(self):
+        FakeDb(self)
+        self.assertEqual(settings_feature.get_settings(), {"settings": None, "daily": None, "weekly": None})
+
+    def test_weight_used(self):
+        db = FakeDb(self, SETTINGS)
+        weekly = {"calories": 15813, "protein": 896, "carbs": 2065, "fats": 441}
+        self.assertEqual(
+            settings_feature.get_settings(), {"settings": SETTINGS, "daily": CUT, "weekly": weekly}
+        )
+        db.weights = [{"weight_kg": 85}, {"weight_kg": 95}]
+        result = settings_feature.get_settings()
+        self.assertEqual(result["daily"]["protein"], 144)  # 1.6 * 90
+        self.assertEqual(result["settings"]["weight_kg"], 80)
+
+    def test_save_adds_weigh_in_only_when_weight_changes(self):
+        db = FakeDb(self)
+        first = settings_feature.save_settings(Settings(**SETTINGS))
+        self.assertEqual(db.calls, ["weight", "settings"])
+        self.assertEqual((first["settings"], first["daily"]), (SETTINGS, CUT))
+
+        db.calls.clear()
+        settings_feature.save_settings(Settings(**{**SETTINGS, "goal": "bulk"}))
+        self.assertEqual(db.calls, ["settings"])
+
+        db.calls.clear()
+        settings_feature.save_settings(Settings(**{**SETTINGS, "weight_kg": 82}))
+        self.assertEqual(db.calls, ["weight", "settings"])
+        self.assertEqual([row["weight_kg"] for row in db.weights], [80, 82])
+
+    def test_retry_keeps_weigh_in(self):
+        for save in (
+            lambda: settings_feature.save_settings(Settings(**{**SETTINGS, "weight_kg": 82})),
+            lambda: progress.add_weight(82),
+        ):
+            db = FakeDb(self, SETTINGS)
+            db.fail_upsert = True
+            with self.assertRaisesRegex(RuntimeError, "db down"):
+                save()
+            self.assertEqual(db.weights[-1]["weight_kg"], 82)
+            self.assertEqual(db.settings["weight_kg"], 80)
+            db.fail_upsert = False
+            save()
+            self.assertEqual(db.weights[-1]["weight_kg"], 82)
+            self.assertEqual(db.settings["weight_kg"], 82)
+
+
+class ProgressTest(unittest.TestCase):
+    def test_add_weight(self):
+        db = FakeDb(self)
+        self.assertEqual(progress.add_weight(81), 81)
+        self.assertEqual(db.calls, ["weight"])
+
+        db.settings = SETTINGS
+        db.calls.clear()
+        self.assertEqual(progress.add_weight(82), 82)
+        self.assertEqual(db.calls, ["weight", "settings"])
+        self.assertEqual(db.settings, {**SETTINGS, "weight_kg": 82})
+
+    def test_get_history(self):
+        meals = [
+            {"eaten_at": "2026-01-04T15:59:59+00:00", "price": 999, "food_items": [RICE]},  # Jan 4, too old
+            {"eaten_at": "2026-01-04T16:00:00+00:00", "price": 50.1, "food_items": [RICE]},  # Jan 5
+            {"eaten_at": "2026-01-09T15:30:00+00:00", "price": 10.1, "food_items": [RICE]},  # Jan 9
+            {"eaten_at": "2026-01-09T16:30:00+00:00", "price": 20.2, "food_items": [RICE, RICE]},  # Jan 10
+            {"eaten_at": "2026-01-10T16:30:00+00:00", "price": None, "food_items": [RICE]},  # Jan 11
+            {"eaten_at": "2026-01-11T03:00:00+00:00", "price": 0.1, "food_items": [RICE]},  # Jan 11
+            {"eaten_at": "2026-01-11T16:00:00+00:00", "price": 999, "food_items": [RICE]},  # Jan 12, future
+        ]
+        now = datetime(2026, 1, 10, 17, tzinfo=timezone.utc)  # Jan 11 in the Philippines
+        with (
+            patch.object(progress, "select_meals", return_value=meals) as select,
+            patch.object(progress, "datetime", wraps=datetime) as clock,
+        ):
+            clock.now.side_effect = now.astimezone
+            week = progress.get_history(7)
+            select.assert_called_once_with(7)
+            month = progress.get_history(30)
+
+        self.assertEqual([day["date"] for day in week], [f"2026-01-{day:02}" for day in range(5, 12)])
+        self.assertEqual([day["spent"] for day in week], [50.1, 0, 0, 0, 10.1, 20.2, 0.1])
+        self.assertEqual([day["calories"] for day in week], [130, 0, 0, 0, 130, 260, 260])
+        self.assertEqual(
+            week[1], {"date": "2026-01-06", "calories": 0, "protein": 0, "carbs": 0, "fats": 0, "spent": 0}
+        )
+        self.assertEqual((len(month), month[0]["date"], month[-1]["date"]), (30, "2025-12-13", "2026-01-11"))
+
+    def test_database_calls(self):
+        now = datetime(2026, 1, 10, 17, tzinfo=timezone.utc)
+        with (
+            patch.object(data_access, "db") as db,
+            patch.object(data_access, "datetime", wraps=datetime) as clock,
+        ):
+            clock.now.side_effect = now.astimezone
+            table = db.table.return_value
+
+            data_access.select_weights(7)
+            table.select.return_value.gte.assert_called_once_with("logged_at", "2026-01-05T00:00:00+08:00")
+            table.select.return_value.gte.return_value.order.assert_called_once_with("logged_at")
+            data_access.insert_weight(80)
+            table.insert.assert_called_once_with({"weight_kg": 80})
+
+            rows = table.select.return_value.eq.return_value.execute.return_value
+            rows.data = []
+            self.assertIsNone(data_access.select_settings())
+            rows.data = [SETTINGS]
+            self.assertEqual(data_access.select_settings(), SETTINGS)
+            data_access.upsert_settings(SETTINGS)
+            table.upsert.assert_called_once_with({"id": 1, **SETTINGS})
+
+
 class EndpointTest(unittest.TestCase):
     def setUp(self):
         env = patch.dict(os.environ, DUMMY_ENV)
@@ -353,6 +533,70 @@ class EndpointTest(unittest.TestCase):
         with patch.object(main, "store_photo", side_effect=RuntimeError("storage down")):
             response = self.client.post("/photos", files={"photo": ("a.png", b"x", "image/png")})
             self.check(response, 502, "Could not save the photo")
+
+        for method, path, body, function, detail in (
+            ("GET", "/settings", None, "get_settings", "Could not load your settings"),
+            ("PUT", "/settings", SETTINGS, "save_settings", "Could not save your settings"),
+            ("GET", "/history?days=7", None, "get_history", "Could not load your history"),
+            ("GET", "/weights?days=7", None, "get_weights", "Could not load your weigh-ins"),
+            ("POST", "/weights", {"weight_kg": 80}, "add_weight", "Could not save your weigh-in"),
+        ):
+            with self.subTest(detail), patch.object(main, function, side_effect=RuntimeError("db down")):
+                self.check(self.client.request(method, path, json=body), 502, detail)
+
+    def test_settings(self):
+        FakeDb(self)
+        empty = self.client.get("/settings")
+        self.assertEqual((empty.status_code, empty.json()), (200, {"settings": None, "daily": None, "weekly": None}))
+        saved = self.client.put("/settings", json=SETTINGS)
+        self.assertEqual((saved.status_code, saved.json()["settings"], saved.json()["daily"]), (200, SETTINGS, CUT))
+        self.assertEqual(self.client.get("/settings").json(), saved.json())
+
+    def test_bad_settings(self):
+        with patch.object(main, "save_settings") as save_settings:
+            for change in (
+                {"sex": "x"}, {"age": 17}, {"age": 101}, {"age": 20.5}, {"height_cm": 99}, {"height_cm": 251},
+                {"weight_kg": 29}, {"weight_kg": 301}, {"weight_kg": None}, {"activity": "x"}, {"goal": "x"},
+                {"height_unit": "in"}, {"weight_unit": "g"}, {"weight_kg": float("nan")}, {"height_cm": float("inf")},
+            ):
+                with self.subTest(change):
+                    response = self.client.put(
+                        "/settings",
+                        content=json.dumps({**SETTINGS, **change}),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    self.assertEqual(response.status_code, 422)
+            self.assertEqual(self.client.put("/settings", json={}).status_code, 422)
+        save_settings.assert_not_called()
+
+    def test_days(self):
+        with (
+            patch.object(main, "get_history", return_value=[]) as get_history,
+            patch.object(main, "get_weights", return_value=[]) as get_weights,
+        ):
+            for path, key, function in (
+                ("/history", "days", get_history),
+                ("/weights", "weights", get_weights),
+            ):
+                for days in (7, 30):
+                    with self.subTest(path=path, days=days):
+                        response = self.client.get(f"{path}?days={days}")
+                        self.assertEqual((response.status_code, response.json()), (200, {key: []}))
+                        function.assert_called_with(days)
+                for query in ("", "?days=", "?days=8", "?days=x", "?days=7.5", "?days=-7"):
+                    with self.subTest(path=path, query=query):
+                        self.assertEqual(self.client.get(path + query).status_code, 422)
+                self.assertEqual(function.call_count, 2)
+
+    def test_add_weight(self):
+        db = FakeDb(self)
+        response = self.client.post("/weights", json={"weight_kg": 80.5})
+        self.assertEqual((response.status_code, response.json()), (200, {"weight_kg": 80.5}))
+        for body in ('{"weight_kg": 29}', '{"weight_kg": 301}', '{"weight_kg": NaN}', '{"weight_kg": 1e999}', "{}"):
+            with self.subTest(body):
+                response = self.client.post("/weights", content=body, headers={"Content-Type": "application/json"})
+                self.assertEqual(response.status_code, 422)
+        self.assertEqual(db.calls, ["weight"])
 
     def test_search_and_ai_failures(self):
         out = io.StringIO()

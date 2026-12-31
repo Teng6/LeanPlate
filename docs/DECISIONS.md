@@ -10,5 +10,6 @@
 - **Cut order:** voice first. Keep photo logging and daily totals.
 - **Photos deleted after 1 week** by a daily GitHub Actions job.
 - **One chat screen** for typing or uploading meals.
+- **Minimum calories: 1200 female, 1500 male.** A flat -500 can go too low for small people.
 - **Meal plan:** Gemini makes whole meals and code does the math. This replaces the PuLP solver, which made tiny portions.
 - **Chat coach:** discuss after the MVP.

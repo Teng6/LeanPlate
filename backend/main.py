@@ -1,19 +1,25 @@
 from contextlib import contextmanager
 import os
 import secrets
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter
 
 from features.cleanup import check_cleanup_key, cleanup_photos
 from features.meal_logging import analyze_meal, get_today, save_meal, scale_food, search_food, store_photo
+from features.progress import add_weight, get_history, get_weights
+from features.settings import get_settings, save_settings
 from redact import redact
-from schema import Food, Meal
+from schema import Food, Meal, Settings
 
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
+# query values are text, so change them to int first
+Days = Annotated[Literal[7, 30], BeforeValidator(int)]
 
 
 def check_passcode(x_passcode: str = Header("")):
@@ -115,6 +121,40 @@ def photos(photo: UploadFile):
 def meals(meal: Meal):
     with clear_error(502, "Could not save the meal"):
         return {"meal_id": save_meal(meal)}
+
+
+@app.get("/settings")
+def settings():
+    with clear_error(502, "Could not load your settings"):
+        return get_settings()
+
+
+@app.put("/settings")
+def change_settings(data: Settings):
+    with clear_error(502, "Could not save your settings"):
+        return save_settings(data)
+
+
+@app.get("/history")
+def history(days: Days):
+    with clear_error(502, "Could not load your history"):
+        return {"days": get_history(days)}
+
+
+class WeightRequest(BaseModel):
+    weight_kg: float = Field(ge=30, le=300, allow_inf_nan=False)
+
+
+@app.get("/weights")
+def weights(days: Days):
+    with clear_error(502, "Could not load your weigh-ins"):
+        return {"weights": get_weights(days)}
+
+
+@app.post("/weights")
+def weigh_in(data: WeightRequest):
+    with clear_error(502, "Could not save your weigh-in"):
+        return {"weight_kg": add_weight(data.weight_kg)}
 
 
 @app.post("/cleanup")

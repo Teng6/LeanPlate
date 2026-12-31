@@ -20,9 +20,11 @@ LeanPlate is focused on Filipino meals and photo/text logging, with editable AI-
 
 ## Operating Context
 
-The app has two views in one mounted client page. Home starts with today's calorie and macro totals, then “Start a chat,” Upload meal photo and Search food actions, and the composer. It never displays submitted messages or meal results. Sending text or a photo opens chat immediately and retains that submission as the user's message. Chat hides today's analytics and has a back arrow; the existing editable meal result, meal slot, optional price, and Save meal controls remain available with the composer.
+The app has four views in one mounted client page: Home, chat, Settings and Progress. Home starts with today's calorie and macro totals, then “Start a chat,” Upload meal photo and Search food actions, and the composer. It never displays submitted messages or meal results. Sending text or a photo opens chat immediately and retains that submission as the user's message. Chat hides today's analytics and has a back arrow; the existing editable meal result, meal slot, optional price, and Save meal controls remain available with the composer.
 
 The chat shows the user message immediately while a pulsing meal-card skeleton says “Checking your plate...”. If analysis fails, the chat shows a clear error and Try again; retry reuses the same submitted text and photo without adding a duplicate message. The back arrow and browser or phone Back return home through the native History API while keeping state and files mounted. The whole page scrolls, with no inner chat scroller; the composer stays fixed at least 24px above the bottom plus the device safe-area inset and is capped at 560px. Selected-photo preview is 56x56px above the text input with a small top-right remove control.
+
+Settings holds sex, age, height, weight, activity, goal and units, and shows the daily and weekly targets the backend calculates. Home compares today with the daily targets; before settings are saved it shows totals only, with a “Set your goals” button. Progress shows 7 or 30 days of calories, average macros per logged day, weight and money spent, and logs today's weight. Opening either view keeps an unsaved meal.
 
 Saving uses the existing photo upload, meal save, and today's totals requests. After the meal saves, today's totals are refreshed and the app returns home.
 
@@ -33,7 +35,9 @@ Saving uses the existing photo upload, meal save, and today's totals requests. A
 - Food search and replacement.
 - Meal-slot selection: breakfast, lunch, dinner, snack, pre_workout, and post_workout.
 - Optional peso price.
-- Daily calorie, protein, carbs, and fats totals.
+- Daily calorie, protein, carbs, and fats totals, compared with calculated targets.
+- Settings with cm or ft/in and kg or lb.
+- 7 and 30 day progress, and weight logging.
 - Meals are not saved until the user confirms.
 - Backend integrations remain authoritative for analysis, search, scaling, photo storage, saving, and daily totals.
 - The existing Next.js frontend runs against a separate FastAPI backend.
@@ -49,7 +53,7 @@ Saving uses the existing photo upload, meal save, and today's totals requests. A
 
 - Product requirements: `docs/REQUIREMENTS_1.md`
 - Architecture and API contracts: `docs/ARCHITECTURE.md`
-- Current frontend: `frontend/app/page.tsx`
+- Current frontend: `frontend/app/page.tsx`, `SettingsView.tsx`, `ProgressView.tsx`
 - Existing visual direction and styles: `frontend/app/globals.css`
 - Meal-result reference: `Design/stitch_leanplate_nutrition_tracker/meal_result/code.html`
 - Meal-result reference image: `Design/stitch_leanplate_nutrition_tracker/meal_result/screen.png`

@@ -134,9 +134,11 @@ Numbers in totals and macro values use tabular numerals.
 
 The app centers the experience in a single column capped at 560px on desktop. The existing phone layout uses 20px page padding, with 12px side padding at widths below 381px. Home orders content as today's analytics, “Start a chat,” Upload meal photo (on phones it asks: take or choose a photo) and Search food actions, then the composer. Chat replaces analytics with a back-arrow header and the user's submitted message, followed by loading, error, or meal-result content.
 
-The whole page scrolls; chat has no nested scroll container. Bottom space is reserved so the fixed composer does not cover content. It is raised at least 24px plus the device safe-area inset and remains capped at 560px. A selected image previews at 56x56px above the text field; a compact X at the preview's top-right removes it.
+The whole page scrolls; chat has no nested scroll container. Bottom space is reserved so the fixed composer does not cover content. It is raised at least 24px plus the device safe-area inset and remains capped at 560px. Settings and Progress are two more views, opened by labelled Progress and Settings buttons in the Home header. They share the back-arrow header with the page title, hide the composer and stack cards with 16px gaps.
 
-Sending immediately opens chat while the text/photo message appears. Analysis uses a pulsing meal-card skeleton with “Checking your plate...”. Failure shows an accessible error and Try again; retry reuses the same text and photo without duplicating the message. Native History API state keeps Home and Chat navigable with both the back arrow and browser/phone Back while retaining the mounted component and payload. Save meal keeps the existing photo upload, meal save, and today's totals requests; after a successful save, totals refresh and the app returns home.
+A selected image previews at 56x56px above the text field; a compact X at the preview's top-right removes it.
+
+Sending immediately opens chat while the text/photo message appears. Analysis uses a pulsing meal-card skeleton with “Checking your plate...”. Failure shows an accessible error and Try again; retry reuses the same text and photo without duplicating the message. Native History API state keeps Home, Chat, Settings and Progress navigable with both the back arrow and browser/phone Back while retaining the mounted component and payload. Save meal keeps the existing photo upload, meal save, and today's totals requests; after a successful save, totals refresh and the app returns home.
 
 Spacing follows 4/8/12/16/24/32px steps. Chat components use 16px gaps, while the meal card uses 24px between major result sections.
 
@@ -176,6 +178,14 @@ Meal-slot chips use Graphite High, Slate Muted text, thin borders, and 44px mini
 ### Inputs
 
 Inputs use Graphite surfaces, Soft White text, 16px input text, thin borders, and 44px minimum height. Focus uses a visible 3px Signal Yellow ring.
+
+### Choices
+
+Settings choices (sex, units, activity, goal) are native radio buttons drawn as 12px-radius Graphite High boxes, 44px minimum height. The selected box is Signal Yellow with Signal Ink text. Field errors sit under their field in Danger.
+
+### Charts
+
+Charts are plain HTML and SVG with one series each: Signal Yellow marks, Outline Variant gridlines, Slate Muted 12px labels, and a dashed Soft White line for the target. Each chart has a spoken summary and a table with every number.
 
 ### Fixed Chat Composer
 

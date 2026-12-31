@@ -26,9 +26,9 @@ Do one section at a time.
 - [x] POST /cleanup and the daily GitHub job
 
 ## E. Settings and progress
-- [ ] Targets and settings
-- [ ] History, weight, money spent
-- [ ] Screens
+- [x] Targets and settings
+- [x] History, weight, money spent
+- [x] Screens
 
 ## F. Meal plan
 - [ ] Foods list

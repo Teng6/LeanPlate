@@ -24,3 +24,16 @@ class Meal(BaseModel):
     photo_path: str | None = None
     price: float | None = Field(None, ge=0, allow_inf_nan=False)
     items: list[Food] = Field(min_length=1)
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    sex: Literal["male", "female"]
+    age: int = Field(ge=18, le=100)
+    height_cm: float = Field(ge=100, le=250)
+    weight_kg: float = Field(ge=30, le=300)
+    activity: Literal["sedentary", "light", "moderate", "heavy"]
+    goal: Literal["cut", "bulk"]
+    height_unit: Literal["cm", "ft"]
+    weight_unit: Literal["kg", "lb"]

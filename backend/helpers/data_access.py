@@ -12,14 +12,16 @@ load_dotenv()
 db = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
 
 
-def select_meals(days):
+def first_day(days):
     today = datetime.now(PH_TIME).replace(hour=0, minute=0, second=0, microsecond=0)
-    start = today - timedelta(days=days - 1)
+    return (today - timedelta(days=days - 1)).isoformat()
 
+
+def select_meals(days):
     return (
         db.table("meals")
         .select("*, food_items(*)")
-        .gte("eaten_at", start.isoformat())
+        .gte("eaten_at", first_day(days))
         .execute()
         .data
     )
@@ -59,3 +61,33 @@ def insert_meal(meal):
 
     # one database call, so a meal is never saved without its foods
     return db.rpc("save_meal", {"p_meal": row, "p_items": items}).execute().data
+
+
+def select_settings():
+    rows = (
+        db.table("settings")
+        .select("sex, age, height_cm, weight_kg, activity, goal, height_unit, weight_unit")
+        .eq("id", 1)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def upsert_settings(settings):
+    db.table("settings").upsert({"id": 1, **settings}).execute()
+
+
+def select_weights(days):
+    return (
+        db.table("weight_logs")
+        .select("weight_kg, logged_at")
+        .gte("logged_at", first_day(days))
+        .order("logged_at")
+        .execute()
+        .data
+    )
+
+
+def insert_weight(weight_kg):
+    db.table("weight_logs").insert({"weight_kg": weight_kg}).execute()

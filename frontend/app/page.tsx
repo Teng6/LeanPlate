@@ -2,7 +2,9 @@
 
 import Image from "next/image";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { DAILY_GOALS } from "./dailyGoals";
+import ProgressView from "./ProgressView";
+import SettingsView from "./SettingsView";
+import { GoalsNotice, SettingsData, Totals, format, formatCalories, number } from "./shared";
 
 function CameraIcon() {
   return (
@@ -74,12 +76,7 @@ type Food = {
   [key: string]: unknown;
 };
 
-type Totals = {
-  calories: number;
-  protein: number;
-  carbs: number;
-  fats: number;
-};
+type View = "home" | "chat" | "settings" | "progress";
 
 type ChatMessage = {
   id: string;
@@ -122,9 +119,9 @@ async function readResponse(response: Response | null, fallback: string) {
   throw new Error((typeof data?.detail === "string" && data.detail) || fallback);
 }
 
-function number(value: unknown) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
+function viewFromUrl(): View {
+  const view = new URLSearchParams(window.location.search).get("view");
+  return view === "chat" || view === "settings" || view === "progress" ? view : "home";
 }
 
 function normalizeFood(food: Food): Food {
@@ -136,14 +133,6 @@ function normalizeFood(food: Food): Food {
     carbs: number(food.carbs),
     fats: number(food.fats),
   };
-}
-
-function format(value: unknown) {
-  return number(value).toFixed(1).replace(".0", "");
-}
-
-function formatCalories(value: unknown) {
-  return number(value).toLocaleString("en-US", { maximumFractionDigits: 1 });
 }
 
 function PlateBar({ values, compact = false }: { values: Totals; compact?: boolean }) {
@@ -176,7 +165,7 @@ function PlateBar({ values, compact = false }: { values: Totals; compact?: boole
 }
 
 export default function Home() {
-  const [isChat, setIsChat] = useState(false);
+  const [view, setView] = useState<View>("home");
   const [foods, setFoods] = useState<Food[]>([]);
   const [text, setText] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
@@ -195,6 +184,11 @@ export default function Home() {
   const [totals, setTotals] = useState<Totals>({ calories: 0, protein: 0, carbs: 0, fats: 0 });
   const [totalsLoading, setTotalsLoading] = useState(true);
   const [totalsError, setTotalsError] = useState("");
+  const [settingsData, setSettingsData] = useState<SettingsData | null>(null);
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [settingsError, setSettingsError] = useState("");
+  const [weighing, setWeighing] = useState(false);
+  const [progressVersion, setProgressVersion] = useState(0);
   const [todayLabel, setTodayLabel] = useState("Today");
   const [todayDateTime, setTodayDateTime] = useState("");
   const [editIndex, setEditIndex] = useState<number | null>(null);
@@ -221,16 +215,15 @@ export default function Home() {
   const photoUrlRef = useRef("");
   const messagePhotoUrlsRef = useRef<string[]>([]);
   const messageIdRef = useRef(0);
-  const chatEntryCreatedRef = useRef(false);
+  const settingsIdRef = useRef(0);
+  const viewTitleRef = useRef<HTMLHeadingElement>(null);
   const addPanelRef = useRef<HTMLElement>(null);
   const addCloseRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const syncViewFromHistory = () => {
-      const nextIsChat = new URLSearchParams(window.location.search).get("view") === "chat";
-      setIsChat(nextIsChat);
+      setView(viewFromUrl());
       setEditIndex(null);
-      if (!nextIsChat) chatEntryCreatedRef.current = false;
     };
     // Read the URL after hydration, so the first render matches the server.
     const timer = window.setTimeout(syncViewFromHistory, 0);
@@ -241,18 +234,26 @@ export default function Home() {
     };
   }, []);
 
-  // A body makes it a POST. FormData is sent as is, anything else as JSON.
-  const api = useCallback(async (path: string, fallback: string, body?: object) => {
+  useEffect(() => {
+    if (!viewTitleRef.current) return;
+    window.scrollTo(0, 0);
+    viewTitleRef.current.focus();
+  }, [view]);
+
+  // A body makes it a POST, unless a method is given. FormData is sent as is, anything else as JSON.
+  const api = useCallback(async (path: string, fallback: string, body?: object, method = body ? "POST" : "GET") => {
     const headers: Record<string, string> = { "X-Passcode": getPasscode() };
     const isForm = body instanceof FormData;
     if (body && !isForm) headers["Content-Type"] = "application/json";
     const response = await fetch(`${API_URL}${path}`, {
-      method: body ? "POST" : "GET",
+      method,
       headers,
       body: isForm ? body : body && JSON.stringify(body),
     }).catch(() => null);
     const dialog = passcodeDialogRef.current;
-    if (response?.status === 401) {
+    if (headers["X-Passcode"] !== getPasscode()) {
+      // A newer passcode was entered while this request ran, so its answer says nothing about it.
+    } else if (response?.status === 401) {
       setPasscodeError(headers["X-Passcode"] ? "Wrong passcode. Try again." : "");
       if (!dialog?.open) dialog?.showModal();
     } else if (response) {
@@ -275,6 +276,38 @@ export default function Home() {
     }
   }, [api]);
 
+  const loadSettings = useCallback(async () => {
+    const id = ++settingsIdRef.current;
+    setSettingsLoading(true);
+    setSettingsError("");
+    try {
+      const data = await api("/settings", "Could not load your settings");
+      if (id === settingsIdRef.current) setSettingsData(data);
+    } catch (cause: unknown) {
+      if (id === settingsIdRef.current) setSettingsError(cause instanceof Error ? cause.message : "Could not load your settings");
+    } finally {
+      if (id === settingsIdRef.current) setSettingsLoading(false);
+    }
+  }, [api]);
+
+  // Lives here, not in Progress, because it can finish after the user opens Settings.
+  const logWeight = async (weight_kg: number) => {
+    setWeighing(true);
+    try {
+      await api("/weights", "Could not save your weight", { weight_kg });
+      void loadSettings();
+    } finally {
+      setWeighing(false);
+    }
+  };
+
+  const settingsSaved = (data: SettingsData) => {
+    settingsIdRef.current += 1; // Ignore an older load that is still running.
+    setSettingsData(data);
+    setSettingsError("");
+    setSettingsLoading(false);
+  };
+
   const submitPasscode = (event: FormEvent) => {
     event.preventDefault();
     const value = passcodeDraft.trim();
@@ -287,15 +320,25 @@ export default function Home() {
     setPasscodeDraft("");
     setPasscodeError("");
     setError("");
+    setProgressVersion((current) => current + 1);
     void loadToday();
+    void loadSettings();
   };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadToday();
+      void loadSettings();
     }, 0);
-    return () => window.clearTimeout(timer);
-  }, [loadToday]);
+    const refreshSettings = () => {
+      if (viewFromUrl() === "settings") void loadSettings();
+    };
+    window.addEventListener("popstate", refreshSettings);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("popstate", refreshSettings);
+    };
+  }, [loadToday, loadSettings]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -361,26 +404,26 @@ export default function Home() {
     messagePhotoUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
   }, []);
 
-  const openChat = () => {
-    if (!isChat) {
+  const openView = (next: View) => {
+    if (view !== next) {
       const url = new URL(window.location.href);
-      url.searchParams.set("view", "chat");
-      window.history.pushState({ leanPlateView: "chat" }, "", url);
-      chatEntryCreatedRef.current = true;
+      url.searchParams.set("view", next);
+      window.history.pushState({ leanPlateView: next }, "", url);
+      if (next === "settings") void loadSettings();
     }
-    setIsChat(true);
+    setView(next);
   };
 
-  const returnHome = () => {
-    if (chatEntryCreatedRef.current) {
-      chatEntryCreatedRef.current = false;
+  const goBack = () => {
+    // Only entries we pushed have this mark. A view opened by its link has nothing behind it.
+    if (window.history.state?.leanPlateView) {
       window.history.back();
       return;
     }
     const url = new URL(window.location.href);
     url.searchParams.delete("view");
-    window.history.replaceState({ leanPlateView: "home" }, "", url);
-    setIsChat(false);
+    window.history.replaceState(null, "", url);
+    setView("home");
     setEditIndex(null);
   };
 
@@ -478,7 +521,7 @@ export default function Home() {
       photoName: photoName || undefined,
     };
     if (!payload.text && !payload.photo && foods.length) {
-      openChat();
+      openView("chat");
       setMessages((current) => [...current, {
         id: payload.id,
         text: foods.map((food) => food.name).join(", "),
@@ -489,7 +532,7 @@ export default function Home() {
       setText("");
       return;
     }
-    openChat();
+    openView("chat");
     setMessages((current) => [...current, {
       id: payload.id,
       text: payload.text,
@@ -588,7 +631,7 @@ export default function Home() {
         setFoods((current) => current.map((food) => (food === target ? normalizeFood(data as Food) : food)));
         setEditIndex(null);
       }
-      openChat();
+      openView("chat");
       setAddSearchOpen(false);
       setReplaceIndex(null);
     } catch (cause: unknown) {
@@ -641,6 +684,7 @@ export default function Home() {
         price: mealPrice,
         items: foods,
       });
+      setProgressVersion((current) => current + 1);
       await loadToday();
       setStatus("Meal saved.");
       setFoods([]);
@@ -650,7 +694,8 @@ export default function Home() {
       setAnalysisError("");
       messagePhotoUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       messagePhotoUrlsRef.current = [];
-      returnHome();
+      // The user may have moved to another view while this saved.
+      if (viewFromUrl() === "chat") goBack();
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Could not save meal");
     } finally {
@@ -668,63 +713,90 @@ export default function Home() {
     }),
     { calories: 0, protein: 0, carbs: 0, fats: 0 },
   );
+  const mealView = view === "home" || view === "chat";
+  const goals = settingsError ? null : settingsData?.daily;
+  const caloriePercent = goals ? (number(totals.calories) / goals.calories) * 100 : 0;
   return (
-    <main className="app-shell">
-      {!isChat ? (
+    <main className={`app-shell${mealView ? "" : " app-shell--page"}`}>
+      {view === "home" ? (
         <header className="totals">
           <div className="totals-heading">
-            <span className="totals-brand">LeanPlate</span>
-            <time className="totals-date" dateTime={todayDateTime}>{todayLabel}</time>
+            <div>
+              <span className="totals-brand">LeanPlate</span>
+              <time className="totals-date" dateTime={todayDateTime}>{todayLabel}</time>
+            </div>
+            <nav aria-label="More pages">
+              <button type="button" onClick={() => openView("progress")}>Progress</button>
+              <button type="button" onClick={() => openView("settings")}>Settings</button>
+            </nav>
           </div>
           <section aria-label="Today's nutrition summary" className="totals-summary">
             <article className="calorie-summary" aria-busy={totalsLoading}>
               <div className="calorie-summary-heading">
                 <span>TODAY&apos;S CALORIES</span>
-                <strong>{totalsLoading ? "Loading" : totalsError ? "Unavailable" : `${Math.round((number(totals.calories) / DAILY_GOALS.calories) * 100)}% of goal`}</strong>
+                <strong>{totalsLoading ? "Loading" : totalsError ? "Unavailable" : goals ? `${Math.round(caloriePercent)}% of goal` : ""}</strong>
               </div>
               <div className="calorie-summary-values">
                 <strong>{totalsLoading ? "—" : totalsError ? "—" : formatCalories(totals.calories)}</strong>
-                <small>/ {formatCalories(DAILY_GOALS.calories)} kcal</small>
+                <small>{goals ? `/ ${formatCalories(goals.calories)} kcal` : "kcal"}</small>
               </div>
-              <div className="calorie-goal-track" role="progressbar" aria-label="Calories toward daily goal" aria-valuemin={0} aria-valuemax={DAILY_GOALS.calories} aria-valuenow={number(totals.calories)}>
-                <div style={{ width: totalsLoading || totalsError ? "0%" : `${Math.min(100, (number(totals.calories) / DAILY_GOALS.calories) * 100)}%` }} />
-              </div>
+              {goals && (
+                <div className="calorie-goal-track" role="progressbar" aria-label="Calories toward daily goal" aria-valuemin={0} aria-valuemax={goals.calories} aria-valuenow={Math.min(number(totals.calories), goals.calories)}>
+                  <div style={{ width: totalsLoading || totalsError ? "0%" : `${Math.min(100, caloriePercent)}%` }} />
+                </div>
+              )}
               {totalsError && (
                 <div className="totals-error" role="alert">
                   <span>{totalsError}</span>
                   <button type="button" onClick={() => void loadToday()}>Try again</button>
                 </div>
               )}
+              <GoalsNotice data={settingsData} error={settingsError} loading={settingsLoading} onRetry={() => void loadSettings()} onOpenSettings={() => openView("settings")} />
             </article>
             <div className="macro-summary">
               <article>
                 <span>Protein</span>
                 <strong>{totalsLoading || totalsError ? "—" : format(totals.protein)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
-                <span>/ {DAILY_GOALS.protein}g</span>
+                {goals && <span>/ {format(goals.protein)}g</span>}
               </article>
               <article>
                 <span>Carbs</span>
                 <strong>{totalsLoading || totalsError ? "—" : format(totals.carbs)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
-                <span>/ {DAILY_GOALS.carbs}g</span>
+                {goals && <span>/ {format(goals.carbs)}g</span>}
               </article>
               <article>
                 <span>Fats</span>
                 <strong>{totalsLoading || totalsError ? "—" : format(totals.fats)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
-                <span>/ {DAILY_GOALS.fats}g</span>
+                {goals && <span>/ {format(goals.fats)}g</span>}
               </article>
             </div>
           </section>
         </header>
       ) : (
         <header className="chat-header">
-          <button type="button" onClick={returnHome} aria-label="Back to home">
+          <button type="button" onClick={goBack} aria-label="Back">
             <BackIcon />
           </button>
-          <span>Meal chat</span>
+          {view === "chat" ? <span>Meal chat</span> : <h1 ref={viewTitleRef} tabIndex={-1}>{view === "settings" ? "Settings" : "Progress"}</h1>}
         </header>
       )}
 
-      {!isChat ? (
+      {view === "settings" && (
+        <SettingsView api={api} data={settingsData} loading={settingsLoading} weighing={weighing} error={settingsError} onRetry={() => void loadSettings()} onSaved={settingsSaved} />
+      )}
+      {view === "progress" && (
+        <ProgressView
+          api={api}
+          reloadKey={progressVersion}
+          data={settingsData}
+          loading={settingsLoading}
+          error={settingsError}
+          onLogWeight={logWeight}
+          onReloadSettings={() => void loadSettings()}
+          onOpenSettings={() => openView("settings")}
+        />
+      )}
+      {view === "home" && (
         <section className="welcome">
           <div className="welcome-copy">
             <h1>Start a chat</h1>
@@ -742,7 +814,8 @@ export default function Home() {
           </div>
           <p className="empty-input-help">or type it below</p>
         </section>
-      ) : (
+      )}
+      {view === "chat" && (
         <section className="chat">
           {messages.map((message) => (
             <article className="message" key={message.id}>
@@ -964,43 +1037,45 @@ export default function Home() {
         </section>
       )}
 
-      {error && <div className="error" role="alert">{error}</div>}
+      {mealView && error && <div className="error" role="alert">{error}</div>}
       {status && <div className="status" role="status">{status}</div>}
-      {removedFood && !analyzing && (
+      {mealView && removedFood && !analyzing && (
         <div className="undo-remove" role="status">
           <span>{removedFood.food.name} removed</span>
           <button type="button" onClick={undoRemove} disabled={busy}>Undo</button>
         </div>
       )}
-      <form className="bottom-input-bar" onSubmit={send}>
-        {photo && photoUrl && (
-          <div className="composer-photo">
-            <Image src={photoUrl} alt={`Selected meal photo: ${photoName}`} width={56} height={56} unoptimized />
-            <button type="button" onClick={removeSelectedPhoto} aria-label="Remove selected photo">
-              <CloseIcon />
+      {mealView && (
+        <form className="bottom-input-bar" onSubmit={send}>
+          {photo && photoUrl && (
+            <div className="composer-photo">
+              <Image src={photoUrl} alt={`Selected meal photo: ${photoName}`} width={56} height={56} unoptimized />
+              <button type="button" onClick={removeSelectedPhoto} aria-label="Remove selected photo">
+                <CloseIcon />
+              </button>
+            </div>
+          )}
+          {gramsDirty && <p className="grams-hint" role="status">Tap Change grams first</p>}
+          <div className="composer-controls">
+            <label className="sr-only" htmlFor="chat-meal-input">Describe your meal</label>
+            <input
+              id="chat-meal-input"
+              name="meal-message"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="e.g. 1 cup sinangag, chicken adobo..."
+              aria-label="Meal text"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="send"
+            />
+            <button type="submit" aria-label="Send meal message" disabled={busy || gramsDirty || (!text.trim() && !photo && !foods.length)}>
+              <ArrowUpIcon />
             </button>
           </div>
-        )}
-        {gramsDirty && <p className="grams-hint" role="status">Tap Change grams first</p>}
-        <div className="composer-controls">
-          <label className="sr-only" htmlFor="chat-meal-input">Describe your meal</label>
-          <input
-            id="chat-meal-input"
-            name="meal-message"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder="e.g. 1 cup sinangag, chicken adobo..."
-            aria-label="Meal text"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            enterKeyHint="send"
-          />
-          <button type="submit" aria-label="Send meal message" disabled={busy || gramsDirty || (!text.trim() && !photo && !foods.length)}>
-            <ArrowUpIcon />
-          </button>
-        </div>
-      </form>
+        </form>
+      )}
       <input ref={fileInput} className="hidden-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={choosePhoto} />
       <dialog
         ref={photoDialogRef}
