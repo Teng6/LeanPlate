@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, TypeAdapter
 
+from features.cleanup import check_cleanup_key, cleanup_photos
 from features.meal_logging import analyze_meal, get_today, save_meal, scale_food, search_food, store_photo
 from redact import redact
 from schema import Food, Meal
@@ -114,3 +115,10 @@ def photos(photo: UploadFile):
 def meals(meal: Meal):
     with clear_error(502, "Could not save the meal"):
         return {"meal_id": save_meal(meal)}
+
+
+@app.post("/cleanup")
+def cleanup(x_cleanup_key: str = Header("")):
+    check_cleanup_key(x_cleanup_key)
+    with clear_error(502, "Could not clean up photos"):
+        return {"deleted": cleanup_photos()}

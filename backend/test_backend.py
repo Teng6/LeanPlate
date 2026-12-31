@@ -3,6 +3,7 @@ import io
 import os
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 DUMMY_ENV = {
@@ -10,6 +11,7 @@ DUMMY_ENV = {
     "SUPABASE_SECRET_KEY": "dummy",
     "GEMINI_API_KEY": "dummy-gemini",
     "DEMO_PASSCODE": "test-pass",
+    "CLEANUP_KEY": "test-cleanup",
     "ALLOWED_ORIGINS": "http://localhost:3000",
 }
 
@@ -20,6 +22,7 @@ with (
     patch("supabase.create_client"),
 ):
     import main
+    from features import cleanup
     from helpers import USDA_client, ai_client, data_access, web_client
 
 from fastapi.testclient import TestClient
@@ -171,6 +174,54 @@ class NumbersTest(unittest.TestCase):
         self.assertEqual(get.call_args.kwargs["params"]["pageSize"], 10)
 
 
+class CleanupTest(unittest.TestCase):
+    def test_select_old_photos(self):
+        photos = [
+            {"name": "folder", "created_at": None},
+            {"name": "no-date"},
+            {"name": "old.png", "created_at": "2026-01-01T00:00:00.000Z"},
+            {"name": "just-over.png", "created_at": "2026-01-03T11:59:59.999Z"},
+            {"name": "exactly-7-days.png", "created_at": "2026-01-03T12:00:00.000Z"},
+            {"name": "new.png", "created_at": "2026-01-10T11:00:00.000Z"},
+        ]
+        now = datetime(2026, 1, 10, 12, tzinfo=timezone.utc)
+        with (
+            patch.object(data_access, "db") as db,
+            patch.object(data_access, "datetime", wraps=datetime) as clock,
+        ):
+            clock.now.side_effect = now.astimezone
+            bucket = db.storage.from_.return_value
+            bucket.list.return_value = photos
+            self.assertEqual(data_access.select_old_photos(), ["old.png", "just-over.png"])
+        db.storage.from_.assert_called_once_with("meal-photos")
+        options = {"limit": 1000, "sortBy": {"column": "created_at", "order": "asc"}}
+        bucket.list.assert_called_once_with(options=options)
+
+    def test_remove_photos(self):
+        with patch.object(data_access, "db") as db:
+            bucket = db.storage.from_.return_value
+            bucket.remove.return_value = [{"name": "a.png"}]
+            self.assertEqual(data_access.remove_photos(["a.png"]), [{"name": "a.png"}])
+        db.storage.from_.assert_called_once_with("meal-photos")
+        bucket.remove.assert_called_once_with(["a.png"])
+
+    @patch.object(cleanup, "remove_photos")
+    @patch.object(cleanup, "select_old_photos")
+    def test_cleanup_photos(self, select, remove):
+        select.return_value = []
+        self.assertEqual(cleanup.cleanup_photos(), 0)
+        remove.assert_not_called()
+
+        select.return_value = ["a.png", "b.png"]
+        remove.return_value = [{"name": "a.png"}, {"name": "b.png"}]
+        self.assertEqual(cleanup.cleanup_photos(), 2)
+        remove.assert_called_once_with(["a.png", "b.png"])
+
+        remove.return_value = [{"name": "a.png"}]
+        with self.assertRaisesRegex(RuntimeError, "Deleted 1 of 2 photos"):
+            cleanup.cleanup_photos()
+
+
 class EndpointTest(unittest.TestCase):
     def setUp(self):
         env = patch.dict(os.environ, DUMMY_ENV)
@@ -233,6 +284,33 @@ class EndpointTest(unittest.TestCase):
                     503,
                     "DEMO_PASSCODE is not set on the server",
                 )
+
+    @patch.object(main, "cleanup_photos", return_value=3)
+    def test_cleanup(self, cleanup_photos):
+        key = {"X-Cleanup-Key": "test-cleanup"}
+        self.check(self.client.post("/cleanup"), 401, "Wrong cleanup key")
+        for wrong in ("nope", "test-pass", "p\u00e9".encode("latin-1")):
+            with self.subTest(wrong):
+                response = self.client.post("/cleanup", headers={"X-Cleanup-Key": wrong})
+                self.check(response, 401, "Wrong cleanup key")
+        for value in ({}, {"CLEANUP_KEY": ""}):
+            with self.subTest(value), patch.dict(os.environ):
+                del os.environ["CLEANUP_KEY"]
+                os.environ.update(value)
+                response = self.client.post("/cleanup", headers={"X-Cleanup-Key": ""})
+                self.check(response, 503, "CLEANUP_KEY is not set on the server")
+        no_passcode = TestClient(main.app).post("/cleanup", headers={**key, "Origin": ORIGIN})
+        self.check(no_passcode, 401, "Wrong passcode")
+        cleanup_photos.assert_not_called()
+
+        response = self.client.post("/cleanup", headers=key)
+        self.assertEqual((response.status_code, response.json()), (200, {"deleted": 3}))
+
+        out = io.StringIO()
+        cleanup_photos.side_effect = RuntimeError("storage down test-cleanup")
+        with redirect_stdout(out):
+            self.check(self.client.post("/cleanup", headers=key), 502, "Could not clean up photos")
+        self.assertIn("storage down [redacted]", out.getvalue())
 
     def test_preflight(self):
         response = TestClient(main.app).options(

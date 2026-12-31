@@ -1,0 +1,29 @@
+name: Delete old meal photos
+
+on:
+  schedule:
+    - cron: "17 19 * * *" # 3:17 AM Philippine time
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Call POST /cleanup
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          DEMO_PASSCODE: ${{ secrets.DEMO_PASSCODE }}
+          CLEANUP_KEY: ${{ secrets.CLEANUP_KEY }}
+        # Render sleeps and needs about a minute to wake, so wait long and retry
+        run: |
+          status=$(curl -sS -X POST "${BACKEND_URL%/}/cleanup" \
+            -H "X-Passcode: $DEMO_PASSCODE" \
+            -H "X-Cleanup-Key: $CLEANUP_KEY" \
+            --max-time 120 --retry 3 --retry-delay 10 --retry-all-errors \
+            -o reply.txt -w '%{http_code}')
+          echo "Status $status"
+          cat reply.txt
+          [[ $status == 2* ]]

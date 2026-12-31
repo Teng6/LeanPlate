@@ -87,7 +87,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | GET /history?days=7 or 30 | Calories, macros, money spent per day. |
 | GET /weights?days=7 or 30 | Weigh-ins. |
 | POST /weights | Add a weigh-in. |
-| POST /cleanup | Delete photos older than 1 week. Needs a secret key. GitHub runs it daily. |
+| POST /cleanup | Delete photos older than 1 week. Needs the passcode and the cleanup key (`X-Cleanup-Key` header, must match `CLEANUP_KEY` on the server). Returns how many were deleted. GitHub runs it daily. |
 
 ## Functions
 ### Meal logging
@@ -116,4 +116,4 @@ The screens talk only to the backend. Only the backend holds secret keys.
 - No logins yet, only one shared passcode. Anyone who has it can see and add all meals and use up the Gemini limit.
 - There is no limit on wrong tries, so use a long, random passcode. Change it if it leaks.
 - `/docs` and `/openapi.json` open without the passcode. They show the list of endpoints, not data.
-- If saving the meal fails after the photo was uploaded, the photo stays in the bucket until cleanup. Cleanup is not built yet.
+- If saving the meal fails after the photo was uploaded, the photo stays in the bucket until cleanup deletes it after 1 week.

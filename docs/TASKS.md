@@ -22,8 +22,8 @@ Do one section at a time.
 - [x] Two-page home and chat: today's totals, upload or type, fix, confirm, save
 
 ## D. Put it online
-- [ ] Render and Vercel
-- [ ] POST /cleanup and the daily GitHub job
+- [x] Render and Vercel
+- [x] POST /cleanup and the daily GitHub job
 
 ## E. Settings and progress
 - [ ] Targets and settings

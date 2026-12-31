@@ -1,6 +1,13 @@
 import os
 
-SECRETS = ("SUPABASE_SECRET_KEY", "GEMINI_API_KEY", "USDA_API_KEY", "TAVILY_API_KEY", "DEMO_PASSCODE")
+SECRETS = (
+    "SUPABASE_SECRET_KEY",
+    "GEMINI_API_KEY",
+    "USDA_API_KEY",
+    "TAVILY_API_KEY",
+    "DEMO_PASSCODE",
+    "CLEANUP_KEY",
+)
 
 
 def redact(value):

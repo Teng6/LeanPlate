@@ -34,6 +34,25 @@ def upload_photo(photo):
     return path
 
 
+def select_old_photos():
+    # shortcut: at most 1000 photos per run, loop if more than that are saved a day
+    files = db.storage.from_("meal-photos").list(
+        options={"limit": 1000, "sortBy": {"column": "created_at", "order": "asc"}}
+    )
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+
+    # folders have no created_at
+    return [
+        file["name"]
+        for file in files
+        if file.get("created_at") and datetime.fromisoformat(file["created_at"]) < week_ago
+    ]
+
+
+def remove_photos(paths):
+    return db.storage.from_("meal-photos").remove(paths)
+
+
 def insert_meal(meal):
     row = meal.model_dump(mode="json", exclude={"items"})
     items = [food.model_dump() for food in meal.items]
