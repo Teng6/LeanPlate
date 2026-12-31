@@ -2,9 +2,13 @@
 
 import Image from "next/image";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import FoodsView from "./FoodsView";
+import { PlanView, SavedPlanView, usePlan } from "./PlanView";
 import ProgressView from "./ProgressView";
 import SettingsView from "./SettingsView";
-import { GoalsNotice, SettingsData, Totals, format, formatCalories, number } from "./shared";
+import {
+  CloseIcon, GoalsNotice, SettingsData, SwapIcon, Totals, format, formatCalories, mealSlots, number, slotName,
+} from "./shared";
 
 function CameraIcon() {
   return (
@@ -40,18 +44,11 @@ function BackIcon() {
   );
 }
 
-function SwapIcon() {
+function CalendarIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="m6 6 12 12M18 6 6 18" />
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4" />
     </svg>
   );
 }
@@ -76,7 +73,15 @@ type Food = {
   [key: string]: unknown;
 };
 
-type View = "home" | "chat" | "settings" | "progress";
+const pageTitles = {
+  settings: "Settings",
+  progress: "Progress",
+  plan: "Meal plan",
+  "saved-plan": "Saved plan",
+  foods: "My foods",
+};
+
+type View = "home" | "chat" | keyof typeof pageTitles;
 
 type ChatMessage = {
   id: string;
@@ -90,7 +95,6 @@ type MealPayload = ChatMessage & {
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-const mealSlots = ["breakfast", "lunch", "dinner", "snack", "pre_workout", "post_workout"];
 
 const PASSCODE_KEY = "leanplate-passcode";
 let passcode = "";
@@ -121,7 +125,11 @@ async function readResponse(response: Response | null, fallback: string) {
 
 function viewFromUrl(): View {
   const view = new URLSearchParams(window.location.search).get("view");
-  return view === "chat" || view === "settings" || view === "progress" ? view : "home";
+  return view && (view === "chat" || view in pageTitles) ? view as View : "home";
+}
+
+function planIdFromUrl() {
+  return Number(new URLSearchParams(window.location.search).get("plan")) || 0;
 }
 
 function normalizeFood(food: Food): Food {
@@ -166,6 +174,7 @@ function PlateBar({ values, compact = false }: { values: Totals; compact?: boole
 
 export default function Home() {
   const [view, setView] = useState<View>("home");
+  const [planId, setPlanId] = useState(0);
   const [foods, setFoods] = useState<Food[]>([]);
   const [text, setText] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
@@ -223,6 +232,7 @@ export default function Home() {
   useEffect(() => {
     const syncViewFromHistory = () => {
       setView(viewFromUrl());
+      setPlanId(planIdFromUrl());
       setEditIndex(null);
     };
     // Read the URL after hydration, so the first render matches the server.
@@ -404,15 +414,27 @@ export default function Home() {
     messagePhotoUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
   }, []);
 
-  const openView = (next: View) => {
+  const openView = (next: View, id = 0) => {
     if (view !== next) {
       const url = new URL(window.location.href);
       url.searchParams.set("view", next);
+      if (id) url.searchParams.set("plan", String(id));
+      else url.searchParams.delete("plan");
       window.history.pushState({ leanPlateView: next }, "", url);
       if (next === "settings") void loadSettings();
     }
     setView(next);
+    setPlanId(id);
   };
+
+  // Lives here, so the plan and a running request survive leaving the page.
+  const plan = usePlan({
+    api,
+    onStatus: setStatus,
+    onSaved: (id) => {
+      if (viewFromUrl() === "plan") openView("saved-plan", id);
+    },
+  });
 
   const goBack = () => {
     // Only entries we pushed have this mark. A view opened by its link has nothing behind it.
@@ -422,6 +444,7 @@ export default function Home() {
     }
     const url = new URL(window.location.href);
     url.searchParams.delete("view");
+    url.searchParams.delete("plan");
     window.history.replaceState(null, "", url);
     setView("home");
     setEditIndex(null);
@@ -771,13 +794,18 @@ export default function Home() {
               </article>
             </div>
           </section>
+          <button className="plan-link" type="button" onClick={() => openView("plan")}>
+            <CalendarIcon />
+            <strong>Meal plan</strong>
+            <span>{plan.working === "make" || plan.working === "remake" ? "Making your plan..." : plan.draft ? "Not saved yet" : "Plan your week"}</span>
+          </button>
         </header>
       ) : (
         <header className="chat-header">
           <button type="button" onClick={goBack} aria-label="Back">
             <BackIcon />
           </button>
-          {view === "chat" ? <span>Meal chat</span> : <h1 ref={viewTitleRef} tabIndex={-1}>{view === "settings" ? "Settings" : "Progress"}</h1>}
+          {view === "chat" ? <span>Meal chat</span> : <h1 ref={viewTitleRef} tabIndex={-1}>{pageTitles[view]}</h1>}
         </header>
       )}
 
@@ -796,6 +824,33 @@ export default function Home() {
           onOpenSettings={() => openView("settings")}
         />
       )}
+      {view === "plan" && (
+        <PlanView
+          api={api}
+          plan={plan}
+          reloadKey={progressVersion}
+          data={settingsData}
+          loading={settingsLoading}
+          error={settingsError}
+          onReloadSettings={() => void loadSettings()}
+          onOpenSettings={() => openView("settings")}
+          onOpenFoods={() => openView("foods")}
+          onOpenPlan={(id) => openView("saved-plan", id)}
+        />
+      )}
+      {view === "saved-plan" && (
+        <SavedPlanView
+          key={planId}
+          api={api}
+          id={planId}
+          reloadKey={progressVersion}
+          onDeleted={() => {
+            setStatus("Plan deleted.");
+            if (viewFromUrl() === "saved-plan") goBack();
+          }}
+        />
+      )}
+      {view === "foods" && <FoodsView api={api} reloadKey={progressVersion} onStatus={setStatus} />}
       {view === "home" && (
         <section className="welcome">
           <div className="welcome-copy">
@@ -939,7 +994,7 @@ export default function Home() {
                   className={mealSlot === slot ? "selected" : ""}
                   onClick={() => setMealSlot(mealSlot === slot ? null : slot)}
                 >
-                  {slot.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase())}
+                  {slotName(slot)}
                 </button>
               ))}
             </div>

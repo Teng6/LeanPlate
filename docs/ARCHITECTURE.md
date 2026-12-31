@@ -19,7 +19,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 - `redact(value)` in `backend/redact.py` takes keys out of text before it is printed to the server log.
 
 ## Rules
-- AI models in order: `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash` (`MODELS` in `backend/helpers/ai_client.py`). Each call may take 20 seconds, and all calls together 60 seconds. If all fail, show an error.
+- AI models in order: `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash` (`MODELS` in `backend/helpers/ai_client.py`). Each call may take 20 seconds (40 for a meal plan), and all calls together 60 seconds. If all fail, show an error.
 - Nothing is saved until the user confirms.
 - A meal and its foods are saved together by the SQL function `save_meal`. If one part fails, nothing is saved.
 - Every endpoint needs the shared passcode in the `X-Passcode` header. It must match `DEMO_PASSCODE` on the server. Wrong or missing: 401. Not set on the server: 503.
@@ -28,6 +28,9 @@ The screens talk only to the backend. Only the backend holds secret keys.
 - Days follow Philippine time.
 - Meal photos are kept for 1 week.
 - Turn on Row Level Security on every Supabase table.
+
+- Meal plan numbers: saved foods, then USDA if its calories are close to the AI guess, then the AI guess. Prices: saved prices, then the AI's price based on a web search.
+- A plan is a flat list of items. `locks` are positions in that list.
 
 ## Tables
 | Table | Columns |
@@ -38,7 +41,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | settings | id, sex, age, height_cm, weight_kg, activity, goal, height_unit, weight_unit |
 | weight_logs | id, weight_kg, logged_at |
 | meal_plans | id, created_at, weekly_budget, meal_slots (list), variety, daily_calories, daily_protein, daily_carbs, daily_fats |
-| plan_items | id, plan_id (to meal_plans), day, meal_slot, name, grams, calories, protein, carbs, fats, price |
+| plan_items | id, plan_id (to meal_plans), day, meal_slot, dish, name, grams, calories, protein, carbs, fats, price |
 
 `meal_slot`: breakfast, lunch, dinner, snack, pre_workout, post_workout.
 
@@ -46,6 +49,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | Function | What it does |
 |---|---|
 | `save_meal(p_meal jsonb, p_items jsonb)` | Adds one `meals` row and its `food_items` rows in one transaction. Returns the new meal id. Only the backend key may call it. The SQL is in `backend/migration.sql`. |
+| `save_plan(p_plan jsonb, p_items jsonb)` | The same for one `meal_plans` row and its `plan_items` rows. Returns the new plan id. |
 
 ## Targets
 - Maintenance: Mifflin-St Jeor, times activity (sedentary 1.2, light 1.375, moderate 1.55, heavy 1.725).
@@ -71,7 +75,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 ### Meal plan and foods
 | Endpoint | What it does |
 |---|---|
-| POST /meal-plans/generate | Budget, slots, variety, locks, last plan. Returns a 7-day plan. Also reshuffle and remake. Saves nothing. |
+| POST /meal-plans/generate | Budget, slots, variety, mode (`new` or `reshuffle`), locks, last plan. Returns a 7-day plan. Reshuffle makes no AI call. Saves nothing. |
 | POST /meal-plans/swap | Swap a food, get new numbers. Saves nothing. |
 | POST /meal-plans | Confirm and save. |
 | GET /meal-plans | List saved plans. |
@@ -97,7 +101,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 `analyze_meal(photo, text, current_foods)`, `search_food(query)`, `scale_food(food, grams)`, `store_photo(photo)`, `save_meal(meal)`, `get_today()`
 
 ### Meal planning
-`generate_plan(budget, slots, variety, locks, last_plan)`, `keep_locks(new_plan, last_plan, locks)`, `swap_food(plan, old_food, new_food)`, `save_plan(plan)`, `list_plans()`, `get_plan(plan_id)`, `delete_plan(plan_id)`, `list_foods()`, `add_food(food)`, `update_food(food_id, changes)`, `delete_food(food_id)`
+`generate_plan(budget, slots, variety, mode, locks, last_plan)`, `keep_locks(new_plan, last_plan, locks, disliked)`, `arrange_days(items, locks)`, `swap_food(plan, locks, old_food, new_food)`, `save_plan(plan)`, `list_plans()`, `get_plan(plan_id)`, `delete_plan(plan_id)`, `list_foods()`, `add_food(food)`, `update_food(food_id, food)`, `delete_food(food_id)`
 
 ### Settings and progress
 `get_settings()`, `save_settings(settings)`, `get_history(days)`, `get_weights(days)`, `add_weight(weight_kg)`
@@ -108,10 +112,10 @@ The screens talk only to the backend. Only the backend holds secret keys.
 ### Helpers
 | Helper | Functions |
 |---|---|
-| AI client | `ask_gemini(input, prompt, schema)` |
+| AI client | `ask_gemini(input, prompt, schema, tools, functions, seconds)` |
 | USDA client | `search_usda(query)` |
 | Web client | `search_web(query)` |
-| Food Numbers | `scale_food(food, grams)`, `add_up(items)`, `fit_to_targets(meals, targets)`, `make_shopping_list(plan)` |
+| Food Numbers | `scale_food(food, grams)`, `add_up(items)`, `fit_to_targets(items, targets, locks)`, `make_shopping_list(items)` |
 | Targets | `calc_targets(settings)`, `average_weight(weights)` |
 | Data Access | `upload_photo(photo)`, `insert_meal(meal)`, `select_meals(days)`, `select_old_photos()`, `remove_photos(paths)`, `select_settings()`, `upsert_settings(settings)`, `select_weights(days)`, `insert_weight(weight_kg)`, `select_foods()`, `insert_food(food)`, `update_food_row(food_id, changes)`, `delete_food_row(food_id)`, `insert_plan(plan)`, `select_plans()`, `select_plan(plan_id)`, `delete_plan_row(plan_id)` |
 

@@ -27,7 +27,7 @@ MODELS = [
 REMINDER = "Now return the full list: every food in the photo, the text and the current list, except foods I did not eat or asked to remove."
 
 
-def ask_gemini(input, prompt, schema, tools=(), functions=None):
+def ask_gemini(input, prompt, schema, tools=(), functions=None, seconds=20):
     last_error = None
     deadline = time.monotonic() + 60  # seconds, for all models together
 
@@ -36,7 +36,7 @@ def ask_gemini(input, prompt, schema, tools=(), functions=None):
         if seconds_left <= 0:
             raise TimeoutError("Gemini took longer than 60 seconds in total")
         # shortcut: a reply that trickles in slowly can pass this limit, use a thread if that happens
-        return client.interactions.create(timeout=min(20, seconds_left), **kwargs)
+        return client.interactions.create(timeout=min(seconds, seconds_left), **kwargs)
 
     for model in MODELS:
         try:

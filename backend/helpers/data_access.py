@@ -91,3 +91,68 @@ def select_weights(days):
 
 def insert_weight(weight_kg):
     db.table("weight_logs").insert({"weight_kg": weight_kg}).execute()
+
+
+def select_foods():
+    return (
+        db.table("foods")
+        .select("id, name, calories, protein, carbs, fats, price_per_kg, preference")
+        .order("name")
+        .execute()
+        .data
+    )
+
+
+def insert_food(food):
+    return db.table("foods").insert(food).execute().data[0]
+
+
+def update_food_row(food_id, changes):
+    rows = db.table("foods").update(changes).eq("id", food_id).execute().data
+    return rows[0] if rows else None
+
+
+def delete_food_row(food_id):
+    rows = db.table("foods").delete().eq("id", food_id).execute().data
+    return rows[0] if rows else None
+
+
+def insert_plan(plan):
+    row = {key: value for key, value in plan.items() if key != "items"}
+
+    # one database call, so a plan is never saved without its foods
+    return db.rpc("save_plan", {"p_plan": row, "p_items": plan["items"]}).execute().data
+
+
+def select_plans():
+    return (
+        db.table("meal_plans")
+        .select("id, created_at, weekly_budget, plan_items(price)")
+        .order("created_at", desc=True)
+        .execute()
+        .data
+    )
+
+
+def select_plan(plan_id):
+    rows = (
+        db.table("meal_plans")
+        .select(
+            "id, created_at, weekly_budget, meal_slots, variety, "
+            "daily_calories, daily_protein, daily_carbs, daily_fats, "
+            "plan_items(day, meal_slot, dish, name, grams, calories, protein, carbs, fats, price)"
+        )
+        .eq("id", plan_id)
+        .order("day", foreign_table="plan_items")
+        .order("id", foreign_table="plan_items")
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def delete_plan_row(plan_id):
+    # items first: if the next step fails, trying again still deletes the plan
+    db.table("plan_items").delete().eq("plan_id", plan_id).execute()
+    rows = db.table("meal_plans").delete().eq("id", plan_id).execute().data
+    return rows[0] if rows else None

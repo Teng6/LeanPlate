@@ -31,10 +31,10 @@ Do one section at a time.
 - [x] Screens
 
 ## F. Meal plan
-- [ ] Foods list
-- [ ] Generate and swap
-- [ ] Save, list, open, delete
-- [ ] Screens
+- [x] Foods list
+- [x] Generate and swap
+- [x] Save, list, open, delete
+- [x] Screens
 
 ## Later
 - Chat coach, voice input, accounts

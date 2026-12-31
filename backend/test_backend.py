@@ -91,7 +91,11 @@ class GeminiTest(unittest.TestCase):
         with patch.object(ai_client, "client") as client:
             client.interactions.create.return_value = MagicMock(steps=[], output_text='{"text": "hi"}')
             ai_client.ask_gemini("x", "x", Reply)
-        self.assertEqual(client.interactions.create.call_args.kwargs.get("timeout"), 20)
+            self.assertEqual(client.interactions.create.call_args.kwargs.get("timeout"), 20)
+            ai_client.ask_gemini("x", "x", Reply, seconds=40)
+            self.assertEqual(client.interactions.create.call_args.kwargs.get("timeout"), 40)
+            ai_client.ask_gemini("x", "x", Reply, seconds=90)  # 60 in total stays
+            self.assertLessEqual(client.interactions.create.call_args.kwargs.get("timeout"), 60)
 
     def test_total_time_limit(self):
         now = 0

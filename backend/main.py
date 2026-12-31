@@ -11,10 +11,22 @@ from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter
 
 from features.cleanup import check_cleanup_key, cleanup_photos
 from features.meal_logging import analyze_meal, get_today, save_meal, scale_food, search_food, store_photo
+from features.meal_planning import (
+    add_food,
+    delete_food,
+    delete_plan,
+    generate_plan,
+    get_plan,
+    list_foods,
+    list_plans,
+    save_plan,
+    swap_food,
+    update_food,
+)
 from features.progress import add_weight, get_history, get_weights
 from features.settings import get_settings, save_settings
 from redact import redact
-from schema import Food, Meal, Settings
+from schema import Food, GenerateRequest, Meal, MealPlan, SavedFood, Settings, SwapRequest
 
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
@@ -41,6 +53,8 @@ def check_photo(photo):
 def clear_error(status, detail):
     try:
         yield
+    except HTTPException:
+        raise
     except Exception as e:
         print(detail, type(e).__name__, redact(e))
         raise HTTPException(status, detail)
@@ -92,6 +106,31 @@ def foods_scale(data: ScaleRequest):
         return scale_food(data.food, data.grams)
 
 
+@app.get("/foods")
+def foods():
+    with clear_error(502, "Could not load your foods"):
+        return {"foods": list_foods()}
+
+
+@app.post("/foods")
+def new_food(food: SavedFood):
+    with clear_error(502, "Could not save the food"):
+        return add_food(food)
+
+
+@app.put("/foods/{food_id}")
+def change_food(food_id: int, food: SavedFood):
+    with clear_error(502, "Could not save the food"):
+        return update_food(food_id, food)
+
+
+@app.delete("/foods/{food_id}")
+def remove_food(food_id: int):
+    with clear_error(502, "Could not delete the food"):
+        delete_food(food_id)
+        return {"deleted": 1}
+
+
 @app.post("/meals/analyze")
 def analyze(
     photo: UploadFile | None = File(None),
@@ -121,6 +160,51 @@ def photos(photo: UploadFile):
 def meals(meal: Meal):
     with clear_error(502, "Could not save the meal"):
         return {"meal_id": save_meal(meal)}
+
+
+@app.post("/meal-plans/generate")
+def generate(data: GenerateRequest):
+    with clear_error(502, "Could not make the plan"):
+        return generate_plan(
+            data.budget,
+            data.slots,
+            data.variety,
+            data.mode,
+            data.locks,
+            [item.model_dump() for item in data.last_plan],
+        )
+
+
+@app.post("/meal-plans/swap")
+def swap(data: SwapRequest):
+    with clear_error(502, "Could not swap the food"):
+        items = [item.model_dump() for item in data.items]
+        return swap_food(items, data.locks, data.old_food, data.new_food.model_dump())
+
+
+@app.post("/meal-plans")
+def new_plan(plan: MealPlan):
+    with clear_error(502, "Could not save the plan"):
+        return {"plan_id": save_plan(plan)}
+
+
+@app.get("/meal-plans")
+def plans():
+    with clear_error(502, "Could not load your plans"):
+        return {"plans": list_plans()}
+
+
+@app.get("/meal-plans/{plan_id}")
+def open_plan(plan_id: int):
+    with clear_error(502, "Could not load the plan"):
+        return get_plan(plan_id)
+
+
+@app.delete("/meal-plans/{plan_id}")
+def remove_plan(plan_id: int):
+    with clear_error(502, "Could not delete the plan"):
+        delete_plan(plan_id)
+        return {"deleted": 1}
 
 
 @app.get("/settings")

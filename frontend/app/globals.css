@@ -227,6 +227,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .field-error { margin: 0; color: var(--danger); font-size: 14px; line-height: 20px; }
 .view .price-input { padding: 0 16px; }
+.view .price-input span { white-space: nowrap; }
 .view .price-input input { min-width: 0; padding: 0; }
 .view .price-input input:focus-visible { outline: none; }
 
@@ -256,6 +257,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .choices label:has(input:checked) { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
 .choices label:has(input:checked) span { color: inherit; }
 .choices label:has(input:focus-visible) { outline: 3px solid var(--on-surface); outline-offset: 2px; }
+.choices--three > div { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choices--three label { padding: 8px 4px; }
 .choices--list > div { grid-template-columns: minmax(0, 1fr); }
 .choices--list label { align-items: flex-start; }
 .choices .field-error { margin-top: 8px; }
@@ -290,6 +293,109 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .plot-dot { position: absolute; width: 8px; height: 8px; border-radius: 9999px; background: var(--primary); box-shadow: 0 0 0 2px var(--container); transform: translate(-50%, 50%); }
 .plot-dates { grid-column: 2; display: flex; justify-content: space-between; }
 .plot-dates--each span { flex: 1; text-align: center; }
+
+.plan-link {
+  width: 100%;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 16px;
+  background: var(--container);
+  color: var(--on-surface);
+  padding: 8px 16px;
+  text-align: left;
+  font-size: 14px;
+}
+.plan-link:hover { background: var(--container-high); }
+.plan-link span { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-link svg, .plan-row button svg { width: 20px; height: 20px; flex: 0 0 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.plan-link svg { color: var(--primary); }
+.plain-button {
+  min-height: 48px;
+  border: 1px solid var(--outline);
+  border-radius: 9999px;
+  background: var(--container-high);
+  color: var(--on-surface);
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.plain-button--danger { color: var(--danger); }
+.view h2:focus { outline: none; }
+.view h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 22px; }
+.day-picker { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.day-picker button {
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  background: var(--container);
+  color: var(--on-surface);
+  padding: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.day-picker span { color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.day-picker button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
+.day-picker button[aria-pressed="true"] span { color: inherit; }
+.day-total { display: flex; flex-direction: column; gap: 8px; padding-bottom: 16px; }
+.plan-meal { border-top: 1px solid var(--outline-variant); padding: 12px 0; }
+.plan-meal ul { margin: 0; padding: 0; list-style: none; }
+.plan-row { min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.plan-row > div { min-width: 0; flex: 1; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.plan-row strong { font-size: 14px; font-weight: 600; line-height: 20px; }
+.plan-row span { color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.plan-row .plan-numbers { color: var(--on-surface); }
+.plan-row button {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--outline);
+  border-radius: 9999px;
+  background: var(--container-high);
+  color: var(--on-surface);
+  padding: 0;
+}
+.plan-row button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
+/* Keyboard focus stops above the bar at the bottom. */
+html:has(.plan-actions) { scroll-padding-bottom: 180px; }
+.shopping-list th:first-child, .food-list, .status, .passcode-dialog, dialog.add-food-panel { overflow-wrap: anywhere; }
+.numbers.shopping-list td { padding-left: 12px; white-space: nowrap; }
+.plan-actions {
+  position: sticky;
+  z-index: 50;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--outline);
+  border-radius: 16px;
+  background: var(--container-high);
+  padding: 8px;
+}
+.plan-actions > div:last-child { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.plan-actions > div:last-child button {
+  min-height: 48px;
+  border: 1px solid var(--outline);
+  border-radius: 9999px;
+  background: var(--container);
+  color: var(--on-surface);
+  padding: 8px 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.plan-actions > div:last-child .primary { border-color: var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 700; }
+.food-list { margin: 0; list-style: none; padding: 0 16px; }
+.food-list .food-row:first-child { border-top: 0; }
+.food-heading > .food-preference { color: var(--muted); font-family: inherit; font-size: 12px; font-weight: 600; }
 
 .bottom-input-bar {
   position: fixed;
@@ -425,7 +531,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   padding: 12px;
   font-size: 16px;
 }
-.passcode-dialog p { min-height: 20px; margin: 0; color: var(--danger); font-size: 14px; line-height: 20px; }
+.passcode-dialog p:not(.view-note) { min-height: 20px; margin: 0; color: var(--danger); font-size: 14px; line-height: 20px; }
 .passcode-dialog button { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 9999px; background: var(--primary); color: var(--on-primary); font-weight: 700; }
 .passcode-dialog button.secondary { border: 1px solid var(--outline); background: var(--container-high); color: var(--on-surface); }
 
@@ -718,7 +824,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 .price-input input { width: 100%; min-height: 44px; border: 0; background: transparent; color: var(--on-surface); font-size: 16px; }
 .price-input:focus-within { outline: 3px solid var(--primary); outline-offset: 2px; }
-.confirm-card .save {
+.confirm-card .save, .view .save {
   min-height: 48px;
   border: 0;
   border-radius: 9999px;
@@ -741,8 +847,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   background: var(--surface);
   padding: 24px 20px calc(24px + env(safe-area-inset-bottom));
 }
+dialog.add-food-panel { max-height: none; color: var(--on-surface); padding-right: max(20px, calc(50% - 260px)); padding-left: max(20px, calc(50% - 260px)); }
 .add-food-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .add-food-heading h2 { margin: 0; font-family: var(--font-archivo), Arial, sans-serif; }
+dialog .add-food-heading { margin-bottom: 16px; }
+dialog .add-food-heading button { flex: 0 0 44px; }
+.add-food-heading h2 { min-width: 0; overflow-wrap: anywhere; }
+.add-food-heading h2:focus { outline: none; }
 .add-food-heading button {
   width: 44px;
   height: 44px;
