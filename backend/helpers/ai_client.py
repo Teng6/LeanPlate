@@ -1,3 +1,5 @@
+import json
+
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -21,21 +23,50 @@ MODELS = [
 ]
 
 
-def ask_gemini(input, prompt, schema):
+def ask_gemini(input, prompt, schema, tools=(), functions=None):
     last_error = None
 
     for model in MODELS:
         try:
-            interaction = client.interactions.create(
-                model=model,
-                system_instruction=prompt,
-                input=input,
-                response_format={
+            settings = {
+                "model": model,
+                "system_instruction": prompt,
+                "tools": list(tools),
+                "response_format": {
                     "type": "text",
                     "mime_type": "application/json",
                     "schema": schema.model_json_schema(),
                 },
-            )
+            }
+            interaction = client.interactions.create(input=input, **settings)
+
+            for _ in range(3):
+                calls = [
+                    step
+                    for step in (interaction.steps or []) 
+                    if step.type == "function_call"
+                ]
+                if not calls:
+                    break
+
+                results = []
+                for call in calls:
+                    results.append({
+                        "type": "function_result",
+                        "name": call.name,
+                        "call_id": call.id,
+                        "result": [{
+                            "type": "text",
+                            "text": json.dumps(functions[call.name](**call.arguments)),
+                        }],
+                    })
+
+                interaction = client.interactions.create(
+                    input=results,
+                    previous_interaction_id=interaction.id, 
+                    **settings,
+                )
+
             return schema.model_validate_json(interaction.output_text)  # type: ignore
         except Exception as e:
             print(model, e)
@@ -50,4 +81,4 @@ if __name__ == "__main__":
     class Reply(BaseModel):
         text: str
 
-    print(ask_gemini("hello", "Say hi back.", Reply))
+    print(ask_gemini("can you do tool calling? if so, find me the nutritional value of nescafe coffee stick", "Say hi back.", Reply))

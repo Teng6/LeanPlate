@@ -6,6 +6,7 @@ from helpers.foodnumbers import scale_food
 from helpers.USDA_client import search_usda
 from helpers.data_access import insert_meal, select_meals, upload_photo
 from helpers.food_numbers import add_up
+from helpers.off_client import SEARCH_TOOL, search_label_food
 
 from schema import Food, FoodList
 
@@ -14,7 +15,8 @@ PROMPT = """You log meals. Return the full list of foods in the meal.
 List each part separately, like rice, meat, vegetables, oil and sauce.
 Many meals are Filipino.
 grams is the amount eaten. calories, protein, carbs and fats are for that amount, not per 100 g.
-If there is a current list, apply the user's changes to it and keep the other foods the same."""
+If there is a current list, apply the user's changes to it and keep the other foods the same.
+For branded or packaged food, call search_label_food. Its numbers are per 100 g, so change them to the grams eaten. If nothing matches, estimate."""
 
 
 def get_today():
@@ -40,7 +42,13 @@ def analyze_meal(photo, text, current_foods):
             "mime_type": photo.content_type,
         })
         
-    result = ask_gemini(input, PROMPT, FoodList)
+    result = ask_gemini(
+        input,
+        PROMPT,
+        FoodList,
+        [SEARCH_TOOL],
+        {"search_label_food": search_label_food},
+    )
     return result.items
 
 def search_food(query):
