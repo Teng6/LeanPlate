@@ -45,4 +45,4 @@ No strict percent. Close enough that I fix only a few items. Fixing must be fast
 Web app that works well on a phone browser. Philippine foods and peso prices first.
 
 ## Out of scope
-Processed foods with labels. Local AI models.
+Local AI models.

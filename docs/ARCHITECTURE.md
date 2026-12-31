@@ -7,19 +7,20 @@
 | Backend | Python, FastAPI | Render |
 | Database and photos | Supabase | Supabase |
 | AI | Gemini API | Google |
-| Food data | USDA FoodData Central | USDA |
+| Food data | USDA FoodData Central, Tavily Search | USDA, Tavily |
 | Daily cleanup | GitHub Actions | GitHub |
 
 The screens talk only to the backend. Only the backend holds secret keys.
 
 ## Backend layout
 - **Features:** meal logging, meal planning (with foods), progress, settings, cleanup.
-- **Helpers:** AI client, USDA client, Food Numbers (math only), Targets, Data Access.
+- **Helpers:** AI client, USDA client, Web client, Food Numbers (math only), Targets, Data Access.
 - Features call helpers directly. Helpers do not call each other.
 
 ## Rules
 - AI models in order: `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`. If all fail, show an error.
 - Nothing is saved until the user confirms.
+- Packaged-food numbers use saved foods when available, then web search, then an AI estimate.
 - Days follow Philippine time.
 - Meal photos are kept for 1 week.
 - Turn on Row Level Security on every Supabase table.
@@ -97,6 +98,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 |---|---|
 | AI client | `ask_gemini(input, prompt, schema)` |
 | USDA client | `search_usda(query)` |
+| Web client | `search_web(query)` |
 | Food Numbers | `scale_food(food, grams)`, `add_up(items)`, `fit_to_targets(meals, targets)`, `make_shopping_list(plan)` |
 | Targets | `calc_targets(settings)`, `average_weight(weights)` |
 | Data Access | `upload_photo(photo)`, `insert_meal(meal)`, `select_meals(days)`, `select_old_photos()`, `remove_photos(paths)`, `select_settings()`, `upsert_settings(settings)`, `select_weights(days)`, `insert_weight(weight_kg)`, `select_foods()`, `insert_food(food)`, `update_food_row(food_id, changes)`, `delete_food_row(food_id)`, `insert_plan(plan)`, `select_plans()`, `select_plan(plan_id)`, `delete_plan_row(plan_id)` |

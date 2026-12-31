@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-30T09:15:19.686Z",
+  "title": "Design System: LeanPlate",
+  "extensions": {
+    "colorMeta": {
+      "surface": {
+        "role": "page-background",
+        "displayName": "Obsidian",
+        "canonical": "#0c0d10",
+        "tonalRamp": [
+          "#07080a",
+          "#0b0c0f",
+          "#101216",
+          "#15181d",
+          "#1b1e25",
+          "#232730",
+          "#383d4a",
+          "#94a3b8"
+        ]
+      },
+      "primary": {
+        "role": "primary",
+        "displayName": "Signal Yellow",
+        "canonical": "#d8fe01",
+        "tonalRamp": [
+          "#263000",
+          "#3e4b00",
+          "#5a6c00",
+          "#738800",
+          "#8fa900",
+          "#adc900",
+          "#d8fe01",
+          "#efffb0"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Large calorie totals."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Readable supporting copy and controls."
+      }
+    },
+    "shadows": [
+      {
+        "name": "composer",
+        "value": "0 20px 25px rgb(0 0 0 / 35%)",
+        "purpose": "Lift the fixed chat composer above page content."
+      }
+    ],
+    "motion": [
+      {
+        "name": "state-change",
+        "value": "100ms ease-out",
+        "purpose": "Quick control state changes."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone-small",
+        "value": "380px"
+      },
+      {
+        "name": "desktop",
+        "value": "700px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "primary-button",
+      "description": "The primary action for saving or confirming a meal.",
+      "html": "<button class=\"ds-btn-primary\">Save meal</button>",
+      "css": ".ds-btn-primary { min-height:48px; border:0; border-radius:9999px; background:#d8fe01; color:#0c0d10; padding:16px 24px; font-family:Commissioner,Arial,sans-serif; font-size:14px; font-weight:600; } .ds-btn-primary:focus-visible { outline:3px solid #d8fe01; outline-offset:2px; }"
+    },
+    {
+      "name": "Meal Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "One continuous card for the analyzed meal result.",
+      "html": "<article class=\"ds-card\"><h2>Meal total</h2><strong>795 kcal</strong></article>",
+      "css": ".ds-card { border:1px solid #262a34; border-radius:24px; background:#1b1e25; color:#f1f5f9; padding:16px; }"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Meal-slot selection control.",
+      "html": "<button class=\"ds-chip ds-chip-selected\">Lunch</button>",
+      "css": ".ds-chip { min-height:44px; border:1px solid #262a34; border-radius:9999px; background:#232730; color:#94a3b8; padding:8px 12px; } .ds-chip-selected { border-color:#d8fe01; background:#d8fe01; color:#0c0d10; } .ds-chip:focus-visible { outline:3px solid #d8fe01; outline-offset:2px; }"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Text and numeric input for meal details.",
+      "html": "<input class=\"ds-input\" aria-label=\"Grams\" type=\"number\" value=\"150\">",
+      "css": ".ds-input { min-height:44px; border:1px solid #383d4a; border-radius:12px; background:#1b1e25; color:#f1f5f9; padding:12px; font-family:Commissioner,Arial,sans-serif; font-size:16px; } .ds-input:focus-visible { outline:3px solid #d8fe01; outline-offset:2px; }"
+    },
+    {
+      "name": "Fixed Chat Composer",
+      "kind": "custom",
+      "refersTo": "fixed-chat-composer",
+      "description": "The fixed bottom composer for text or photo meal messages.",
+      "html": "<form class=\"ds-composer\"><input class=\"ds-composer-input\" aria-label=\"Describe your meal\" placeholder=\"Describe your meal\"><button class=\"ds-composer-send\" aria-label=\"Send\">↑</button></form>",
+      "css": ".ds-composer { display:flex; align-items:center; gap:8px; min-height:56px; border:1px solid #383d4a; border-radius:16px; background:#232730; padding:8px 8px 8px 16px; box-shadow:0 20px 25px rgb(0 0 0 / 35%); } .ds-composer-input { flex:1; min-width:0; min-height:44px; border:0; background:transparent; color:#f1f5f9; font-size:16px; } .ds-composer-send { width:44px; height:44px; border:0; border-radius:9999px; background:#d8fe01; color:#0c0d10; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Night Plate",
+    "overview": "LeanPlate uses a restrained, phone-first dark interface where bright yellow-green accent color directs attention to the next useful action. The visual system favors dense but clear information, strong numeric hierarchy, and a quiet container language that keeps meal data trustworthy.",
+    "keyCharacteristics": [
+      "Dark graphite surfaces with near-white text.",
+      "Bright yellow-green reserved for primary actions and data emphasis.",
+      "Archivo for large numeric and heading hierarchy.",
+      "Commissioner for readable body and label text.",
+      "Compact 4/8/12/16/24/32px spacing rhythm."
+    ],
+    "rules": [
+      {
+        "name": "The Accent Rule",
+        "body": "Use Signal Yellow only where the interface needs emphasis or a primary action; do not turn ordinary headings or body copy yellow.",
+        "section": "colors"
+      },
+      {
+        "name": "The Contrast Rule",
+        "body": "Keep primary text at Soft White and secondary text at Slate Muted; when using text opacity overlays, maintain readable contrast.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Keep meal result data inside the chat.",
+      "Preserve the bottom chat composer and reserve space for it.",
+      "Use tabular numerals for calorie and macro values.",
+      "Use 44px minimum tap targets and 16px input text.",
+      "Keep meal totals and individual food values tied to real API data."
+    ],
+    "donts": [
+      "Use icon words or emoji where inline SVG icons are appropriate.",
+      "Add fake meal data or invent macro values.",
+      "Place the chat composer at the viewport edge.",
+      "Use repeated soft-shadow cards or all-caps labels above headings.",
+      "Change existing API calls or backend contracts."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "4762b1082f0eef082345413961b40b9164ef515cd678920276c59e4633204a46"
+  }
+}

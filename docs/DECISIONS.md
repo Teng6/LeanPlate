@@ -4,7 +4,7 @@
 - **FastAPI backend, Next.js frontend.** Python does the AI work.
 - **Free hosting:** Vercel, Render, Supabase.
 - **Gemini free tier.** Keep AI calls in one place so the model can be swapped.
-- **Food data:** USDA plus AI estimates. The user fixes them.
+- **Food data:** saved foods, web search, then AI estimates. USDA remains for manual food search.
 - **No logins and no `user_id` for the demo.**
 - **Cut order:** voice first. Keep photo logging and daily totals.
 - **Photos deleted after 1 week** by a daily GitHub Actions job.

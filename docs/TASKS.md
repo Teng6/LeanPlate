@@ -16,9 +16,10 @@ Do one section at a time.
 - [x] GET /foods/search and POST /foods/scale
 - [x] POST /photos and POST /meals
 - [x] GET /today
+- [x] Packaged-food nutrition lookup via Tavily
 
 ## C. Meal logging (screen)
-- [x] One chat page: upload or type, fix, confirm, today's totals
+- [x] Two-page home and chat: today's totals, upload or type, fix, confirm, save
 
 ## D. Put it online
 - [ ] Render and Vercel
