@@ -19,7 +19,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 - `redact(value)` in `backend/redact.py` takes keys out of text before it is printed to the server log.
 
 ## Rules
-- AI models in order: `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash` (`MODELS` in `backend/helpers/ai_client.py`). Each call may take 20 seconds. If all fail, show an error.
+- AI models in order: `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash` (`MODELS` in `backend/helpers/ai_client.py`). Each call may take 20 seconds, and all calls together 60 seconds. If all fail, show an error.
 - Nothing is saved until the user confirms.
 - A meal and its foods are saved together by the SQL function `save_meal`. If one part fails, nothing is saved.
 - Every endpoint needs the shared passcode in the `X-Passcode` header. It must match `DEMO_PASSCODE` on the server. Wrong or missing: 401. Not set on the server: 503.

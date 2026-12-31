@@ -75,7 +75,34 @@ class RedactTest(unittest.TestCase):
 
 class GeminiTest(unittest.TestCase):
     def test_timeout(self):
-        self.assertEqual(ai_client.client._api_client._http_options.timeout, 20000)
+        class Reply(BaseModel):
+            text: str
+
+        with patch.object(ai_client, "client") as client:
+            client.interactions.create.return_value = MagicMock(steps=[], output_text='{"text": "hi"}')
+            ai_client.ask_gemini("x", "x", Reply)
+        self.assertEqual(client.interactions.create.call_args.kwargs.get("timeout"), 20)
+
+    def test_total_time_limit(self):
+        now = 0
+        timeouts = []
+        call = MagicMock(type="function_call", id="1", arguments={})
+        call.name = "search_web"
+
+        def create(**kwargs):
+            nonlocal now
+            timeouts.append(kwargs.get("timeout"))
+            if len(timeouts) == 1:  # a 5-second search round, then every call times out
+                now += 5
+                return MagicMock(id="first", steps=[call])
+            now += timeouts[-1] or 20
+            raise TimeoutError("too slow")
+
+        with patch.object(ai_client, "client") as client, patch("time.monotonic", lambda: now):
+            client.interactions.create.side_effect = create
+            with self.assertRaisesRegex(TimeoutError, "too slow"):
+                ai_client.ask_gemini([], "x", Food, ["tool"], {"search_web": lambda: []})
+        self.assertEqual(timeouts, [20, 20, 20, 15])
 
     def test_next_model_used_and_key_hidden(self):
         class Reply(BaseModel):

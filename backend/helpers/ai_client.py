@@ -1,4 +1,5 @@
 import json
+import time
 
 from dotenv import load_dotenv
 from google import genai
@@ -10,7 +11,6 @@ load_dotenv()
 
 client = genai.Client(
     http_options=types.HttpOptions(
-        timeout=20000,  # milliseconds, for each call
         retry_options=types.HttpRetryOptions(attempts=1)
     )
 )
@@ -29,6 +29,14 @@ REMINDER = "Now return the full list: every food in the photo, the text and the 
 
 def ask_gemini(input, prompt, schema, tools=(), functions=None):
     last_error = None
+    deadline = time.monotonic() + 60  # seconds, for all models together
+
+    def create(**kwargs):
+        seconds_left = deadline - time.monotonic()
+        if seconds_left <= 0:
+            raise TimeoutError("Gemini took longer than 60 seconds in total")
+        # shortcut: a reply that trickles in slowly can pass this limit, use a thread if that happens
+        return client.interactions.create(timeout=min(20, seconds_left), **kwargs)
 
     for model in MODELS:
         try:
@@ -42,7 +50,7 @@ def ask_gemini(input, prompt, schema, tools=(), functions=None):
                     "schema": schema.model_json_schema(),
                 },
             }
-            interaction = client.interactions.create(input=input, **settings)
+            interaction = create(input=input, **settings)
 
             for searches_left in (2, 1, 0):
                 calls = [
@@ -73,7 +81,7 @@ def ask_gemini(input, prompt, schema, tools=(), functions=None):
                 if not searches_left:
                     settings["tools"] = []  # the model must answer now
 
-                interaction = client.interactions.create(
+                interaction = create(
                     input=results,
                     previous_interaction_id=interaction.id, 
                     **settings,
@@ -83,6 +91,8 @@ def ask_gemini(input, prompt, schema, tools=(), functions=None):
         except Exception as e:
             print(model, type(e).__name__, redact(e))
             last_error = e
+            if time.monotonic() >= deadline:
+                break
 
     raise last_error  # type: ignore
 

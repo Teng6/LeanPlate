@@ -267,10 +267,8 @@ export default function Home() {
     setTotalsError("");
     try {
       setTotals(await api("/today", "Could not load today's totals"));
-      return true;
     } catch (cause: unknown) {
       setTotalsError(cause instanceof Error ? cause.message : "Could not load today's totals");
-      return false;
     } finally {
       setTotalsLoading(false);
     }
@@ -628,9 +626,8 @@ export default function Home() {
         price: mealPrice,
         items: foods,
       });
-      const refreshed = await loadToday();
+      await loadToday();
       setStatus("Meal saved.");
-      if (!refreshed) setError("Meal saved, but today's totals could not refresh");
       setFoods([]);
       resetMeal();
       setMessages([]);
