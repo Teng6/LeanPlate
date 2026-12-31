@@ -16,10 +16,14 @@ The screens talk only to the backend. Only the backend holds secret keys.
 - **Features:** meal logging, meal planning (with foods), progress, settings, cleanup.
 - **Helpers:** AI client, USDA client, Web client, Food Numbers (math only), Targets, Data Access.
 - Features call helpers directly. Helpers do not call each other.
+- `redact(value)` in `backend/redact.py` takes keys out of text before it is printed to the server log.
 
 ## Rules
-- AI models in order: `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash`. If all fail, show an error.
+- AI models in order: `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.6-flash` (`MODELS` in `backend/helpers/ai_client.py`). Each call may take 20 seconds. If all fail, show an error.
 - Nothing is saved until the user confirms.
+- A meal and its foods are saved together by the SQL function `save_meal`. If one part fails, nothing is saved.
+- Every endpoint needs the shared passcode in the `X-Passcode` header. It must match `DEMO_PASSCODE` on the server. Wrong or missing: 401. Not set on the server: 503.
+- Photos must be JPEG, PNG or WebP, and 10 MB or smaller.
 - Packaged-food numbers use saved foods when available, then web search, then an AI estimate.
 - Days follow Philippine time.
 - Meal photos are kept for 1 week.
@@ -37,6 +41,11 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | plan_items | id, plan_id (to meal_plans), day, meal_slot, name, grams, calories, protein, carbs, fats, price |
 
 `meal_slot`: breakfast, lunch, dinner, snack, pre_workout, post_workout.
+
+## SQL functions
+| Function | What it does |
+|---|---|
+| `save_meal(p_meal jsonb, p_items jsonb)` | Adds one `meals` row and its `food_items` rows in one transaction. Returns the new meal id. Only the backend key may call it. The SQL is in `backend/migration.sql`. |
 
 ## Targets
 - Maintenance: Mifflin-St Jeor, times activity (sedentary 1.2, light 1.375, moderate 1.55, heavy 1.725).
@@ -104,4 +113,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | Data Access | `upload_photo(photo)`, `insert_meal(meal)`, `select_meals(days)`, `select_old_photos()`, `remove_photos(paths)`, `select_settings()`, `upsert_settings(settings)`, `select_weights(days)`, `insert_weight(weight_kg)`, `select_foods()`, `insert_food(food)`, `update_food_row(food_id, changes)`, `delete_food_row(food_id)`, `insert_plan(plan)`, `select_plans()`, `select_plan(plan_id)`, `delete_plan_row(plan_id)` |
 
 ## Risk
-No logins yet. Anyone with the link could see data and use up the Gemini limit.
+- No logins yet, only one shared passcode. Anyone who has it can see and add all meals and use up the Gemini limit.
+- There is no limit on wrong tries, so use a long, random passcode. Change it if it leaks.
+- `/docs` and `/openapi.json` open without the passcode. They show the list of endpoints, not data.
+- If saving the meal fails after the photo was uploaded, the photo stays in the bucket until cleanup. Cleanup is not built yet.

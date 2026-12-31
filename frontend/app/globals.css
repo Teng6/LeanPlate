@@ -309,7 +309,34 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.grams-hint { margin: 0; padding-left: 8px; color: var(--primary); font-size: 14px; line-height: 20px; }
 .hidden-input { display: none; }
+
+.passcode-dialog {
+  width: calc(100% - 40px);
+  max-width: 400px;
+  margin: auto;
+  border: 1px solid var(--outline);
+  border-radius: 24px;
+  background: var(--container);
+  color: var(--on-surface);
+  padding: 16px;
+}
+.passcode-dialog::backdrop { background: rgb(12 13 16 / 85%); }
+.passcode-dialog form { display: flex; flex-direction: column; gap: 8px; }
+.passcode-dialog h2 { margin: 0 0 8px; font-family: var(--font-archivo), Arial, sans-serif; font-size: 24px; line-height: 28px; letter-spacing: -.4px; }
+.passcode-dialog label { color: var(--muted); font-size: 12px; font-weight: 600; }
+.passcode-dialog input {
+  min-height: 48px;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--on-surface);
+  padding: 12px;
+  font-size: 16px;
+}
+.passcode-dialog p { min-height: 20px; margin: 0; color: var(--danger); font-size: 14px; line-height: 20px; }
+.passcode-dialog button { min-height: 48px; border: 0; border-radius: 9999px; background: var(--primary); color: var(--on-primary); font-weight: 700; }
 
 .chat {
   width: 100%;
@@ -491,7 +518,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .food-numbers div { display: flex; flex-direction: column; }
 .food-numbers dt { color: var(--muted); font-size: 12px; line-height: 16px; }
 .food-numbers dd { margin: 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.food-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.food-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .grams-control {
   height: 44px;
   display: inline-flex;
@@ -693,6 +720,8 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   text-align: center;
 }
 .error { bottom: calc(112px + env(safe-area-inset-bottom)); border-radius: 12px; padding: 12px; }
+.add-food-panel ~ .error { z-index: 110; }
+.error:has(~ .undo-remove) { bottom: calc(166px + env(safe-area-inset-bottom)); }
 .status {
   right: 16px;
   bottom: calc(96px + env(safe-area-inset-bottom));

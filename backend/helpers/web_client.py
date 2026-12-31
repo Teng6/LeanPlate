@@ -3,6 +3,7 @@ import os
 import httpx
 from dotenv import load_dotenv
 
+from redact import redact
 
 load_dotenv()
 
@@ -23,11 +24,6 @@ SEARCH_TOOL = {
         "required": ["query"],
     },
 }
-
-
-def _sanitize(value, api_key):
-    message = str(value)
-    return message.replace(api_key, "[redacted]") if api_key else message
 
 
 def search_web(query):
@@ -61,11 +57,11 @@ def search_web(query):
         urls = [result["url"] for result in results]
         print(
             "Web search:",
-            _sanitize(query, api_key),
-            [_sanitize(url, api_key) for url in urls],
+            redact(query),
+            [redact(url) for url in urls],
         )
         return results
     except Exception as error:
-        message = _sanitize(error, api_key)
+        message = redact(error)
         print("Tavily search failed:", message or type(error).__name__)
         return []

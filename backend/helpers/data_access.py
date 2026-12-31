@@ -36,9 +36,7 @@ def upload_photo(photo):
 
 def insert_meal(meal):
     row = meal.model_dump(mode="json", exclude={"items"})
-    meal_id = db.table("meals").insert(row).execute().data[0]["id"]  # type: ignore
+    items = [food.model_dump() for food in meal.items]
 
-    items = [{**food.model_dump(), "meal_id": meal_id} for food in meal.items]
-    db.table("food_items").insert(items).execute()
-
-    return meal_id
+    # one database call, so a meal is never saved without its foods
+    return db.rpc("save_meal", {"p_meal": row, "p_items": items}).execute().data

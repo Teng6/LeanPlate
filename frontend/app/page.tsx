@@ -90,11 +90,37 @@ type ChatMessage = {
 
 type MealPayload = ChatMessage & {
   photo: File | null;
-  currentFoods: Food[];
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const mealSlots = ["breakfast", "lunch", "dinner", "snack", "pre_workout", "post_workout"];
+
+const PASSCODE_KEY = "leanplate-passcode";
+let passcode = "";
+
+function getPasscode() {
+  try {
+    passcode ||= window.localStorage.getItem(PASSCODE_KEY) ?? "";
+  } catch {
+    // Storage is blocked: the passcode stays in memory until reload.
+  }
+  return passcode;
+}
+
+function storePasscode(value: string) {
+  passcode = value;
+  try {
+    window.localStorage.setItem(PASSCODE_KEY, value);
+  } catch {
+    // Storage is blocked: the passcode stays in memory until reload.
+  }
+}
+
+async function readResponse(response: Response | null, fallback: string) {
+  const data = await response?.json().catch(() => null);
+  if (response?.ok && data) return data;
+  throw new Error((typeof data?.detail === "string" && data.detail) || fallback);
+}
 
 function number(value: unknown) {
   const parsed = Number(value);
@@ -150,9 +176,7 @@ function PlateBar({ values, compact = false }: { values: Totals; compact?: boole
 }
 
 export default function Home() {
-  const [isChat, setIsChat] = useState(
-    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "chat",
-  );
+  const [isChat, setIsChat] = useState(false);
   const [foods, setFoods] = useState<Food[]>([]);
   const [text, setText] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
@@ -184,9 +208,13 @@ export default function Home() {
   const [addCandidate, setAddCandidate] = useState<Food | null>(null);
   const [addGrams, setAddGrams] = useState("");
   const [addSearchAttempted, setAddSearchAttempted] = useState(false);
-  const [mealSlot, setMealSlot] = useState("breakfast");
+  const [mealSlot, setMealSlot] = useState<string | null>(null);
   const [price, setPrice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [passcodeDraft, setPasscodeDraft] = useState("");
+  const [passcodeError, setPasscodeError] = useState("");
+  const passcodeDialogRef = useRef<HTMLDialogElement>(null);
+  const searchIdRef = useRef(0);
   const saveLock = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const photoUrlRef = useRef("");
@@ -200,25 +228,68 @@ export default function Home() {
     const syncViewFromHistory = () => {
       const nextIsChat = new URLSearchParams(window.location.search).get("view") === "chat";
       setIsChat(nextIsChat);
+      setEditIndex(null);
       if (!nextIsChat) chatEntryCreatedRef.current = false;
     };
+    // Read the URL after hydration, so the first render matches the server.
+    const timer = window.setTimeout(syncViewFromHistory, 0);
     window.addEventListener("popstate", syncViewFromHistory);
-    return () => window.removeEventListener("popstate", syncViewFromHistory);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("popstate", syncViewFromHistory);
+    };
+  }, []);
+
+  // A body makes it a POST. FormData is sent as is, anything else as JSON.
+  const api = useCallback(async (path: string, fallback: string, body?: object) => {
+    const headers: Record<string, string> = { "X-Passcode": getPasscode() };
+    const isForm = body instanceof FormData;
+    if (body && !isForm) headers["Content-Type"] = "application/json";
+    const response = await fetch(`${API_URL}${path}`, {
+      method: body ? "POST" : "GET",
+      headers,
+      body: isForm ? body : body && JSON.stringify(body),
+    }).catch(() => null);
+    const dialog = passcodeDialogRef.current;
+    if (response?.status === 401) {
+      setPasscodeError(headers["X-Passcode"] ? "Wrong passcode. Try again." : "");
+      if (!dialog?.open) dialog?.showModal();
+    } else if (response) {
+      dialog?.close();
+    } else {
+      setPasscodeError("Could not reach the server. Try again.");
+    }
+    return readResponse(response, fallback);
   }, []);
 
   const loadToday = useCallback(async () => {
     setTotalsLoading(true);
     setTotalsError("");
     try {
-      const response = await fetch(`${API_URL}/today`);
-      if (!response.ok) throw new Error("Could not load today's totals");
-      setTotals(await response.json());
+      setTotals(await api("/today", "Could not load today's totals"));
+      return true;
     } catch (cause: unknown) {
       setTotalsError(cause instanceof Error ? cause.message : "Could not load today's totals");
+      return false;
     } finally {
       setTotalsLoading(false);
     }
-  }, []);
+  }, [api]);
+
+  const submitPasscode = (event: FormEvent) => {
+    event.preventDefault();
+    const value = passcodeDraft.trim();
+    // Browsers refuse to send other characters in a header.
+    if (!/^[\x20-\x7e]+$/.test(value)) {
+      setPasscodeError("Wrong passcode. Try again.");
+      return;
+    }
+    storePasscode(value);
+    setPasscodeDraft("");
+    setPasscodeError("");
+    setError("");
+    void loadToday();
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -246,6 +317,7 @@ export default function Home() {
     const panel = addPanelRef.current;
     addCloseRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (passcodeDialogRef.current?.open) return;
       if (event.key === "Escape") {
         setAddSearchOpen(false);
         setReplaceIndex(null);
@@ -310,6 +382,7 @@ export default function Home() {
     url.searchParams.delete("view");
     window.history.replaceState({ leanPlateView: "home" }, "", url);
     setIsChat(false);
+    setEditIndex(null);
   };
 
   const choosePhoto = (event: ChangeEvent<HTMLInputElement>) => {
@@ -331,10 +404,18 @@ export default function Home() {
     if (fileInput.current) fileInput.current.value = "";
   };
 
-  const refreshToday = async () => {
-    const response = await fetch(`${API_URL}/today`);
-    if (!response.ok) throw new Error("Meal saved, but today's totals could not refresh");
-    setTotals(await response.json());
+  const busy = loading || saving;
+  const gramsDirty = editIndex !== null && editIndex < foods.length && Number(gramsDraft) !== foods[editIndex].grams;
+
+  // Clears what belongs to one meal, so the next meal starts clean.
+  const resetMeal = () => {
+    setConfirmPhoto(null);
+    setResultPhotoUrl("");
+    setResultPhotoName("");
+    setPrice("");
+    setMealSlot(null);
+    setEditIndex(null);
+    setRemovedFood(null);
   };
 
   const analyzeMeal = async (payload: MealPayload) => {
@@ -345,15 +426,22 @@ export default function Home() {
     const form = new FormData();
     if (payload.text) form.append("text", payload.text);
     if (payload.photo) form.append("photo", payload.photo);
-    form.append("current_foods", JSON.stringify(payload.currentFoods));
+    form.append("current_foods", JSON.stringify(foods));
     try {
-      const response = await fetch(`${API_URL}/meals/analyze`, { method: "POST", body: form });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Could not analyze this meal");
+      const data = await api("/meals/analyze", "Could not analyze this meal", form);
+      if (!data.foods?.length) {
+        setAnalysisError("No food found. Try a clearer photo or add more detail.");
+        return;
+      }
       setFoods((data.foods as Food[]).map(normalizeFood));
-      setConfirmPhoto(payload.photo);
-      setResultPhotoUrl(payload.photoUrl ?? "");
-      setResultPhotoName(payload.photoName ?? "");
+      setEditIndex(null);
+      setRemovedFood(null);
+      if (!foods.length) resetMeal();
+      if (payload.photo) {
+        setConfirmPhoto(payload.photo);
+        setResultPhotoUrl(payload.photoUrl ?? "");
+        setResultPhotoName(payload.photoName ?? "");
+      }
       setRetryPayload(null);
     } catch (cause: unknown) {
       const message = cause instanceof Error ? cause.message : "Could not analyze this meal";
@@ -366,7 +454,7 @@ export default function Home() {
 
   const send = (event: FormEvent) => {
     event.preventDefault();
-    if ((!text.trim() && !photo && !foods.length) || loading) return;
+    if ((!text.trim() && !photo && !foods.length) || busy || gramsDirty) return;
     const sentPhotoUrl = photo ? URL.createObjectURL(photo) : "";
     if (sentPhotoUrl) messagePhotoUrlsRef.current.push(sentPhotoUrl);
     const payload: MealPayload = {
@@ -375,13 +463,12 @@ export default function Home() {
       photo,
       photoUrl: sentPhotoUrl || undefined,
       photoName: photoName || undefined,
-      currentFoods: foods,
     };
-    if (!payload.text && !payload.photo && payload.currentFoods.length) {
+    if (!payload.text && !payload.photo && foods.length) {
       openChat();
       setMessages((current) => [...current, {
         id: payload.id,
-        text: payload.currentFoods.map((food) => food.name).join(", "),
+        text: foods.map((food) => food.name).join(", "),
       }]);
       setRetryPayload(null);
       setAnalysisError("");
@@ -397,10 +484,6 @@ export default function Home() {
       photoName: payload.photoName,
     }]);
     setRetryPayload(payload);
-    setFoods([]);
-    setConfirmPhoto(null);
-    setResultPhotoUrl("");
-    setResultPhotoName("");
     setAnalysisError("");
     setText("");
     setPhoto(null);
@@ -415,11 +498,14 @@ export default function Home() {
   };
 
   const openGrams = (index: number) => {
+    if (gramsDirty) return;
     setEditIndex(index);
     setGramsDraft(String(foods[index].grams));
   };
 
   const saveGrams = async (index: number) => {
+    if (busy || editIndex !== index) return;
+    const target = foods[index];
     const grams = Number(gramsDraft);
     if (!Number.isFinite(grams) || grams <= 0) {
       setError("Grams must be more than 0");
@@ -428,14 +514,8 @@ export default function Home() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API_URL}/foods/scale`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ food: foods[index], grams }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Could not update grams");
-      setFoods((current) => current.map((food, i) => (i === index ? normalizeFood(data as Food) : food)));
+      const data = await api("/foods/scale", "Could not update grams", { food: target, grams });
+      setFoods((current) => current.map((food) => (food === target ? normalizeFood(data as Food) : food)));
       setEditIndex(null);
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Could not update grams");
@@ -444,32 +524,35 @@ export default function Home() {
     }
   };
 
-  const openReplace = (index: number) => {
+  const openSearch = (index: number | null) => {
+    searchIdRef.current += 1;
+    setSearching(false);
     setReplaceIndex(index);
     setAddQuery("");
     setAddResults([]);
     setAddCandidate(null);
-    setAddGrams(String(foods[index].grams));
+    setAddGrams(index === null ? "100" : String(foods[index].grams));
     setAddSearchAttempted(false);
     setAddSearchOpen(true);
   };
 
   const runAddSearch = async () => {
     if (!addQuery.trim()) return;
+    const searchId = ++searchIdRef.current;
     setSearching(true);
     setAddSearchAttempted(false);
     setError("");
     try {
-      const response = await fetch(`${API_URL}/foods/search?query=${encodeURIComponent(addQuery.trim())}`);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Could not search foods");
+      const data = await api(`/foods/search?query=${encodeURIComponent(addQuery.trim())}`, "Could not search foods");
+      if (searchId !== searchIdRef.current) return;
       setAddResults((data.foods as Food[]).map(normalizeFood));
       setAddCandidate(null);
+      setAddSearchAttempted(true);
     } catch (cause: unknown) {
+      if (searchId !== searchIdRef.current) return;
       setError(cause instanceof Error ? cause.message : "Could not search foods");
     } finally {
-      setSearching(false);
-      setAddSearchAttempted(true);
+      if (searchId === searchIdRef.current) setSearching(false);
     }
   };
 
@@ -483,26 +566,18 @@ export default function Home() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API_URL}/foods/scale`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ food: addCandidate, grams }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Could not add food");
+      const data = await api("/foods/scale", "Could not add food", { food: addCandidate, grams });
       if (replaceIndex === null) {
+        if (!foods.length) resetMeal();
         setFoods((current) => [...current, normalizeFood(data as Food)]);
       } else {
-        setFoods((current) => current.map((food, index) => (
-          index === replaceIndex ? normalizeFood(data as Food) : food
-        )));
+        const target = foods[replaceIndex];
+        setFoods((current) => current.map((food) => (food === target ? normalizeFood(data as Food) : food)));
+        setEditIndex(null);
       }
+      openChat();
       setAddSearchOpen(false);
       setReplaceIndex(null);
-      setAddQuery("");
-      setAddResults([]);
-      setAddCandidate(null);
-      setAddGrams("");
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Could not add food");
     } finally {
@@ -511,12 +586,14 @@ export default function Home() {
   };
 
   const removeFood = (index: number) => {
+    setEditIndex(null);
     setRemovedFood({ food: foods[index], index });
     setFoods((current) => current.filter((_, i) => i !== index));
   };
 
   const undoRemove = () => {
     if (!removedFood) return;
+    setEditIndex(null);
     setFoods((current) => {
       const restored = [...current];
       restored.splice(Math.min(removedFood.index, restored.length), 0, removedFood.food);
@@ -526,7 +603,12 @@ export default function Home() {
   };
 
   const confirmMeal = async () => {
-    if (!foods.length || saveLock.current) return;
+    if (!foods.length || loading || gramsDirty || saveLock.current) return;
+    const mealPrice = price.trim() ? Number(price) : null;
+    if (mealPrice !== null && (!Number.isFinite(mealPrice) || mealPrice < 0)) {
+      setError("Price must be a number, 0 or more");
+      return;
+    }
     saveLock.current = true;
     setSaving(true);
     setError("");
@@ -535,45 +617,27 @@ export default function Home() {
       if (confirmPhoto) {
         const photoForm = new FormData();
         photoForm.append("photo", confirmPhoto);
-        const photoResponse = await fetch(`${API_URL}/photos`, { method: "POST", body: photoForm });
-        const photoData = await photoResponse.json();
-        if (!photoResponse.ok) throw new Error(photoData.detail ?? "Could not upload photo");
+        const photoData = await api("/photos", "Could not upload photo", photoForm);
         photoPath = photoData.photo_path;
       }
-      const mealResponse = await fetch(`${API_URL}/meals`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: foods.map((food) => food.name).join(", "),
-          meal_slot: mealSlot,
-          eaten_at: new Date().toISOString(),
-          photo_path: photoPath,
-          price: price.trim() ? Number(price) : null,
-          items: foods,
-        }),
+      await api("/meals", "Could not save meal", {
+        name: foods.map((food) => food.name).join(", "),
+        meal_slot: mealSlot,
+        eaten_at: new Date().toISOString(),
+        photo_path: photoPath,
+        price: mealPrice,
+        items: foods,
       });
-      const mealData = await mealResponse.json();
-      if (!mealResponse.ok) throw new Error(mealData.detail ?? "Could not save meal");
-      let refreshError = "";
-      try {
-        await refreshToday();
-        setTotalsError("");
-      } catch (cause: unknown) {
-        refreshError = cause instanceof Error ? cause.message : "Meal saved, but today's totals could not refresh";
-        setTotalsError(refreshError);
-      }
+      const refreshed = await loadToday();
       setStatus("Meal saved.");
-      if (refreshError) setError(refreshError);
+      if (!refreshed) setError("Meal saved, but today's totals could not refresh");
       setFoods([]);
-      setConfirmPhoto(null);
+      resetMeal();
       setMessages([]);
       setRetryPayload(null);
       setAnalysisError("");
-      setResultPhotoUrl("");
-      setResultPhotoName("");
       messagePhotoUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       messagePhotoUrlsRef.current = [];
-      setPrice("");
       returnHome();
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Could not save meal");
@@ -659,7 +723,7 @@ export default function Home() {
               <CameraIcon />
               <span>Upload meal photo</span>
             </button>
-            <button className="empty-action" type="button" onClick={() => setAddSearchOpen(true)}>
+            <button className="empty-action" type="button" onClick={() => openSearch(null)} disabled={busy}>
               <SearchIcon />
               <span>Search food</span>
             </button>
@@ -697,13 +761,13 @@ export default function Home() {
           {analysisError && retryPayload && (
             <div className="analysis-error" role="alert">
               <span>{analysisError}</span>
-              <button type="button" onClick={() => void analyzeMeal(retryPayload)} disabled={loading}>
+              <button type="button" onClick={() => void analyzeMeal(retryPayload)} disabled={busy || gramsDirty}>
                 Try again
               </button>
             </div>
           )}
 
-          {foods.length > 0 && (
+          {foods.length > 0 && !analyzing && (
             <>
               <div className="meal-result-heading">
             <h1>Meal result</h1>
@@ -750,7 +814,11 @@ export default function Home() {
                       min="1"
                       value={editIndex === index ? gramsDraft : food.grams}
                       onFocus={() => openGrams(index)}
-                      onChange={(event) => setGramsDraft(event.target.value)}
+                      onChange={(event) => {
+                        setEditIndex(index);
+                        setGramsDraft(event.target.value);
+                      }}
+                      readOnly={busy || (gramsDirty && editIndex !== index)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter") saveGrams(index);
                       }}
@@ -759,18 +827,18 @@ export default function Home() {
                     <span>g</span>
                   </label>
                   {editIndex === index && (
-                    <button type="button" className="change-grams" onClick={() => saveGrams(index)}>Change grams</button>
+                    <button type="button" className="change-grams" onClick={() => saveGrams(index)} disabled={busy}>Change grams</button>
                   )}
-                  <button type="button" className="swap" onClick={() => openReplace(index)}>
+                  <button type="button" className="swap" onClick={() => openSearch(index)} disabled={busy}>
                     <SwapIcon /> Swap
                   </button>
-                  <button type="button" className="remove" onClick={() => removeFood(index)}>
+                  <button type="button" className="remove" onClick={() => removeFood(index)} disabled={busy}>
                     <CloseIcon /> Remove
                   </button>
                 </div>
               </article>
             ))}
-            <button className="add-food-button" type="button" onClick={() => setAddSearchOpen(true)}>
+            <button className="add-food-button" type="button" onClick={() => openSearch(null)} disabled={busy}>
               <span aria-hidden="true">+</span> Add food
             </button>
           </div>
@@ -784,7 +852,7 @@ export default function Home() {
                   key={slot}
                   aria-pressed={mealSlot === slot}
                   className={mealSlot === slot ? "selected" : ""}
-                  onClick={() => setMealSlot(slot)}
+                  onClick={() => setMealSlot(mealSlot === slot ? null : slot)}
                 >
                   {slot.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase())}
                 </button>
@@ -794,10 +862,10 @@ export default function Home() {
               <span>Price (optional)</span>
               <span className="price-input">
                 <span>₱</span>
-                <input type="number" min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} aria-label="Price in pesos" placeholder="0" />
+                <input type="text" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} aria-label="Price in pesos" placeholder="0" />
               </span>
             </label>
-            <button className="save" type="button" onClick={confirmMeal} disabled={saving || !foods.length}>
+            <button className="save" type="button" onClick={confirmMeal} disabled={busy || gramsDirty}>
               {saving ? "Saving..." : "Save meal"}
             </button>
           </div>
@@ -849,10 +917,7 @@ export default function Home() {
                 type="button"
                 className={addCandidate?.name === result.name ? "selected" : ""}
                 key={`${result.name}-${index}`}
-                onClick={() => {
-                  setAddCandidate(result);
-                  setAddGrams("100");
-                }}
+                onClick={() => setAddCandidate(result)}
               >
                 <strong>{result.name}</strong>
                 <span>{format(result.calories)} cal per 100g</span>
@@ -889,10 +954,10 @@ export default function Home() {
 
       {error && <div className="error" role="alert">{error}</div>}
       {status && <div className="status" role="status">{status}</div>}
-      {removedFood && (
+      {removedFood && !analyzing && (
         <div className="undo-remove" role="status">
           <span>{removedFood.food.name} removed</span>
-          <button type="button" onClick={undoRemove}>Undo</button>
+          <button type="button" onClick={undoRemove} disabled={busy}>Undo</button>
         </div>
       )}
       <form className="bottom-input-bar" onSubmit={send}>
@@ -904,6 +969,7 @@ export default function Home() {
             </button>
           </div>
         )}
+        {gramsDirty && <p className="grams-hint" role="status">Tap Change grams first</p>}
         <div className="composer-controls">
           <label className="sr-only" htmlFor="chat-meal-input">Describe your meal</label>
           <input
@@ -918,12 +984,30 @@ export default function Home() {
             spellCheck={false}
             enterKeyHint="send"
           />
-          <button type="submit" aria-label="Send meal message" disabled={loading || (!text.trim() && !photo && !foods.length)}>
+          <button type="submit" aria-label="Send meal message" disabled={busy || gramsDirty || (!text.trim() && !photo && !foods.length)}>
             <ArrowUpIcon />
           </button>
         </div>
       </form>
       <input ref={fileInput} className="hidden-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={choosePhoto} />
+      <dialog ref={passcodeDialogRef} className="passcode-dialog" aria-labelledby="passcode-title">
+        <form onSubmit={submitPasscode}>
+          <h2 id="passcode-title">Enter passcode</h2>
+          <label htmlFor="passcode-input">Passcode</label>
+          <input
+            id="passcode-input"
+            type="password"
+            value={passcodeDraft}
+            onChange={(event) => setPasscodeDraft(event.target.value)}
+            autoComplete="current-password"
+            aria-invalid={Boolean(passcodeError)}
+            aria-describedby="passcode-error"
+            required
+          />
+          <p id="passcode-error" role="alert">{passcodeError}</p>
+          <button type="submit" disabled={totalsLoading}>{totalsLoading ? "Checking..." : "Continue"}</button>
+        </form>
+      </dialog>
     </main>
   );
 }

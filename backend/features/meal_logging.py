@@ -2,19 +2,21 @@ import base64
 import json
 
 from helpers.ai_client import ask_gemini
-from helpers.foodnumbers import scale_food
 from helpers.USDA_client import search_usda
 from helpers.data_access import insert_meal, select_meals, upload_photo
-from helpers.food_numbers import add_up
+from helpers.food_numbers import add_up, scale_food
 from helpers.web_client import SEARCH_TOOL, search_web
 
 from schema import Food, FoodList
 
 
 PROMPT = """You log meals. Return the full list of foods in the meal.
+If there is a photo and text, use both: return the foods in the photo and the foods named in the text.
+If the text describes or corrects a food in the photo, list that food once, with the text's details.
 List each part separately, like rice, meat, vegetables, oil and sauce.
+If you list a dish by its parts, do not also list the whole dish.
 Many meals are Filipino.
-grams is the amount eaten. calories, protein, carbs and fats are for that amount, not per 100 g.
+grams is the amount eaten and must be above 0. calories, protein, carbs and fats are for that amount, not per 100 g.
 If there is a current list, apply the user's changes to it and keep the other foods the same.
 For branded or packaged food, call search_web for its nutrition facts.
 Prefer the maker's official site or the product label. Ignore results for a different product.

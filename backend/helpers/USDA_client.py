@@ -19,7 +19,7 @@ def search_usda(query):
     response = httpx.get(
         URL,
         headers={"X-Api-Key": os.getenv("USDA_API_KEY", "")},
-        params={"query": query, "dataType": "SR Legacy", "pageSize": 1},
+        params={"query": query, "dataType": "SR Legacy", "pageSize": 10},
         timeout=20,
     )
     response.raise_for_status()
@@ -40,7 +40,7 @@ def search_usda(query):
 
             # skip the kJ version of Energy
             if key and nutrient["unitName"] != "kJ":
-                item[key] = nutrient.get("value", 0)
+                item[key] = max(0, nutrient.get("value") or 0)
 
         results.append(item)
 

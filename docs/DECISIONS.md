@@ -6,6 +6,7 @@
 - **Gemini free tier.** Keep AI calls in one place so the model can be swapped.
 - **Food data:** saved foods, web search, then AI estimates. USDA remains for manual food search.
 - **No logins and no `user_id` for the demo.**
+- **One shared passcode for the demo.** It keeps strangers out without building accounts.
 - **Cut order:** voice first. Keep photo logging and daily totals.
 - **Photos deleted after 1 week** by a daily GitHub Actions job.
 - **One chat screen** for typing or uploading meals.

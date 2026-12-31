@@ -4,7 +4,7 @@ LeanPlate: a web app to log meals from a photo or text, and see daily calories a
 
 ## Read first
 - `docs/TASKS.md`: what to do now
-- `docs/REQUIREMENTS.md`: what to build
+- `docs/REQUIREMENTS_1.md`: what to build
 - `docs/ARCHITECTURE.md`: tables, endpoints, functions
 - `docs/DECISIONS.md`: why things were chosen
 

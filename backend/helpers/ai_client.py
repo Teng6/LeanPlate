@@ -4,10 +4,13 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
+from redact import redact
+
 load_dotenv()
 
 client = genai.Client(
     http_options=types.HttpOptions(
+        timeout=20000,  # milliseconds, for each call
         retry_options=types.HttpRetryOptions(attempts=1)
     )
 )
@@ -19,8 +22,9 @@ MODELS = [
     "gemini-4-hydrogen",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
-    "gemini-3-flash-preview",
 ]
+
+REMINDER = "Now return the full list: every food in the photo, the text and the current list, except foods I did not eat or asked to remove."
 
 
 def ask_gemini(input, prompt, schema, tools=(), functions=None):
@@ -40,7 +44,7 @@ def ask_gemini(input, prompt, schema, tools=(), functions=None):
             }
             interaction = client.interactions.create(input=input, **settings)
 
-            for _ in range(3):
+            for searches_left in (2, 1, 0):
                 calls = [
                     step
                     for step in (interaction.steps or []) 
@@ -60,6 +64,14 @@ def ask_gemini(input, prompt, schema, tools=(), functions=None):
                             "text": json.dumps(functions[call.name](**call.arguments)),
                         }],
                     })
+                # Send the photo and text again, or the model answers only about the search.
+                results.append({
+                    "type": "user_input",
+                    "content": [*input, {"type": "text", "text": REMINDER}],
+                })
+
+                if not searches_left:
+                    settings["tools"] = []  # the model must answer now
 
                 interaction = client.interactions.create(
                     input=results,
@@ -69,7 +81,7 @@ def ask_gemini(input, prompt, schema, tools=(), functions=None):
 
             return schema.model_validate_json(interaction.output_text)  # type: ignore
         except Exception as e:
-            print(model, e)
+            print(model, type(e).__name__, redact(e))
             last_error = e
 
     raise last_error  # type: ignore
