@@ -6,10 +6,11 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadF
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, TypeAdapter
 
 from features.account import delete_account
 from features.cleanup import check_cleanup_key, cleanup_photos
+from features.coach import ask_coach
 from features.meal_logging import analyze_meal, get_today, save_meal, scale_food, search_food, store_photo
 from features.meal_planning import (
     add_food,
@@ -255,6 +256,16 @@ def weights(user_id: UserId, days: Days):
 def weigh_in(user_id: UserId, data: WeightRequest):
     with clear_error(502, "Could not save your weigh-in"):
         return {"weight_kg": add_weight(user_id, data.weight_kg)}
+
+
+class ChatRequest(BaseModel):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+@app.post("/chat")
+def chat(user_id: UserId, data: ChatRequest):
+    with clear_error(503, "Coach is busy, try again"):
+        return {"reply": ask_coach(user_id, data.message)}
 
 
 @app.delete("/account")

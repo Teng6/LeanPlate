@@ -134,7 +134,7 @@ class FakeSupabase:
 
     def __init__(self):
         self.rows = {name: [] for name in (
-            "meals", "foods", "settings", "weight_logs", "meal_plans", "food_items", "plan_items", "daily_usage",
+            "meals", "foods", "settings", "weight_logs", "meal_plans", "food_items", "plan_items", "daily_usage", "chat_memory",
         )}
         self.users = {A, B}
         self.photos = []
@@ -155,7 +155,7 @@ class FakeSupabase:
         if request.method == "DELETE":
             user_id = request.url.path.rsplit("/", 1)[1]
             self.users.remove(user_id)
-            for name in ("meals", "foods", "settings", "weight_logs", "meal_plans", "daily_usage"):
+            for name in ("meals", "foods", "settings", "weight_logs", "meal_plans", "daily_usage", "chat_memory"):
                 self.remove(name, [row for row in self.rows[name] if row["user_id"] == user_id])
             return httpx.Response(200, json={})
         return httpx.Response(403, json={"code": "bad_jwt", "msg": "invalid JWT"})  # GET /user
@@ -168,7 +168,7 @@ class FakeSupabase:
             raise RuntimeError("no such user")
         self.last_id += 1
         extra = {"logged_at": datetime.now(timezone.utc).isoformat()} if name == "weight_logs" else {}
-        extra = {"created_at": str(self.last_id)} if name == "meal_plans" else extra
+        extra = {"created_at": f"{self.last_id:06}"} if name == "meal_plans" else extra
         row = {"id": self.last_id, **extra, **row}
         self.rows[name].append(row)
         return row
@@ -278,7 +278,7 @@ class AccountsTest(unittest.TestCase):
                     with self.subTest(path, method=method):
                         detail = "Wrong cleanup key" if path == "/cleanup" else "Log in again"
                         refused(client.request(method, path), 401, detail)
-        self.assertGreaterEqual(len(seen), 23)
+        self.assertGreaterEqual(len(seen), 24)
         self.assertIn(("DELETE", "/account"), seen)
         self.assertEqual(self.db.users, {A, B})
         # a login does not open the cleanup
@@ -322,11 +322,12 @@ class AccountsTest(unittest.TestCase):
         ok(self.a.get("/foods"))
 
     def test_limits(self):
-        self.assertEqual({kind: most for kind, (most, _) in limits.LIMITS.items()}, {"ai": 20, "photo": 20, "search": 50})
+        self.assertEqual({kind: most for kind, (most, _) in limits.LIMITS.items()}, {"ai": 20, "photo": 20, "search": 50, "chat": 20})
         limit_check(self.a, self.b)
         used = {(row["user_id"], row["kind"]): row["used"] for row in self.db.rows["daily_usage"]}
         self.assertEqual(used, {
-            (A, "ai"): 20, (A, "photo"): 20, (A, "search"): 50, (B, "ai"): 1, (B, "photo"): 1, (B, "search"): 1,
+            (A, "ai"): 20, (A, "photo"): 20, (A, "search"): 50, (A, "chat"): 20,
+            (B, "ai"): 1, (B, "photo"): 1, (B, "search"): 1, (B, "chat"): 1,
         })
         self.assertEqual(len(self.db.photos), 21)
 
@@ -371,8 +372,9 @@ class AccountsTest(unittest.TestCase):
 
     def fill(self):
         """Rows in every table and photos for both users."""
-        for client in (self.a, self.b):
+        for client, user_id in ((self.a, A), (self.b, B)):
             ok(client.put("/settings", json=SETTINGS))
+            data_access.upsert_chat(user_id, [{"role": "user", "text": user_id}])
             ok(client.post("/foods", json=EGG))
             ok(client.post("/meal-plans", json=PLAN))
             for _ in range(5):

@@ -6,14 +6,14 @@
 | Screens | Next.js | Vercel |
 | Backend | Python, FastAPI | Render |
 | Database and photos | Supabase | Supabase |
-| AI | Gemini API | Google |
+| AI | Gemini API. The chat coach also uses Google ADK, inside the backend | Google |
 | Food data | USDA FoodData Central, Tavily Search | USDA, Tavily |
 | Daily cleanup | GitHub Actions | GitHub |
 
 The screens talk only to the backend. Only the backend holds secret keys.
 
 ## Backend layout
-- **Features:** meal logging, meal planning (with foods), progress, settings, limits, account, cleanup.
+- **Features:** meal logging, meal planning (with foods), progress, settings, chat coach, limits, account, cleanup.
 - **Helpers:** AI client, USDA client, Web client, Food Numbers (math only), Targets, Data Access.
 - Features call helpers directly. Helpers do not call each other.
 - `redact(value)` in `backend/redact.py` takes keys out of text before it is printed to the server log.
@@ -33,7 +33,11 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | AI | 20 | POST /meals/analyze (Gemini, Tavily), POST /meal-plans/generate with mode `new` (Gemini, Tavily) |
 | Photo uploads | 20 | POST /photos |
 | Food searches | 50 | GET /foods/search |
+| Coach messages | 20 | POST /chat |
 
+- Chat coach (`backend/features/coach.py`): it can only read, with five tools. The user id goes from the login token to ADK, and the tools read it there. The AI cannot see or set it.
+- Chat coach models: the same list. A busy, slow, lost or removed model is skipped (429, 500, 502, 503, 504, 529, 404, 408, or no connection). One message: at most 4 AI answers, each on the first model that works, 20 seconds per model and 60 seconds in total for the AI. A slow database read can add to that. ADK's `FallbackModel` is experimental, so `google-adk` has a fixed version. Run `test_coach.py` before you change it.
+- Chat memory: the last 20 messages per user, words only, a reply up to 2000 characters. Tool results are not kept, so the coach reads fresh numbers every time.
 - A photo's name starts with the user id. A meal with another photo name: 400.
 - Limits: a food in a meal may have at most 10000 g, 10000 kcal and 10000 g of each macro. A meal price may be at most 100000. Above that: 422. If `/foods/scale` goes above it: 400, and the message says why.
 - Photos must be JPEG, PNG or WebP, and 10 MB or smaller.
@@ -58,7 +62,8 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | weight_logs | id, user_id, weight_kg, logged_at |
 | meal_plans | id, user_id, created_at, weekly_budget, meal_slots (list), variety, daily_calories, daily_protein, daily_carbs, daily_fats, request_id (unique per user, may be empty) |
 | plan_items | id, plan_id (to meal_plans), day, meal_slot, dish, name, grams, calories, protein, carbs, fats, price |
-| daily_usage | user_id, day, kind (`ai`, `photo`, `search`), used (the first three are the key) |
+| chat_memory | user_id (the key), messages (list of `role` and `text`, oldest first) |
+| daily_usage | user_id, day, kind (`ai`, `photo`, `search`, `chat`), used (the first three are the key) |
 
 `user_id` points to `auth.users`. Deleting a user deletes their rows. Deleting a meal or plan deletes its items.
 The old table `wrong_tries` is not used any more.
@@ -108,6 +113,11 @@ The old table `wrong_tries` is not used any more.
 | PUT /foods/{id} | Change a food or its price. |
 | DELETE /foods/{id} | Delete a food. |
 
+### Chat coach
+| Endpoint | What it does |
+|---|---|
+| POST /chat | `message` (1 to 1000 characters). Returns `reply`. All models fail, or too many steps: 503. |
+
 ### Settings, progress, cleanup
 | Endpoint | What it does |
 |---|---|
@@ -131,6 +141,9 @@ The old table `wrong_tries` is not used any more.
 ### Settings and progress
 `get_settings(user_id)`, `save_settings(user_id, settings)`, `get_history(user_id, days)`, `get_weights(user_id, days)`, `add_weight(user_id, weight_kg)`
 
+### Chat coach
+`ask_coach(user_id, message)`. Tools for the AI: `todays_meals()`, `daily_targets()`, `recent_history(days)`, `weight_trend(days)`, `current_meal_plan()`
+
 ### Limits and account
 `check_limit(user_id, kind)`, `delete_account(user_id)`
 
@@ -145,10 +158,11 @@ The old table `wrong_tries` is not used any more.
 | Web client | `search_web(query)` |
 | Food Numbers | `scale_food(food, grams)`, `add_up(items)`, `fit_to_targets(items, targets, locks)`, `make_shopping_list(items)` |
 | Targets | `calc_targets(settings)`, `average_weight(weights)` |
-| Data Access | `check_token(token)`, `delete_user(user_id)`, `count_use(user_id, kind, most)`, `upload_photo(user_id, photo)`, `select_user_photos(user_id)`, `select_unnamed_photos(user_id)`, `select_old_photos()`, `remove_photos(paths)`, `insert_meal(user_id, meal)`, `select_meals(user_id, days)`, `select_settings(user_id)`, `upsert_settings(user_id, settings)`, `select_weights(user_id, days)`, `insert_weight(user_id, weight_kg)`, `select_foods(user_id)`, `insert_food(user_id, food)`, `update_food_row(user_id, food_id, changes)`, `delete_food_row(user_id, food_id)`, `insert_plan(user_id, plan)`, `select_plans(user_id)`, `select_plan(user_id, plan_id)`, `delete_plan_row(user_id, plan_id)` |
+| Data Access | `check_token(token)`, `delete_user(user_id)`, `count_use(user_id, kind, most)`, `upload_photo(user_id, photo)`, `select_user_photos(user_id)`, `select_unnamed_photos(user_id)`, `select_old_photos()`, `remove_photos(paths)`, `insert_meal(user_id, meal)`, `select_meals(user_id, days)`, `select_settings(user_id)`, `upsert_settings(user_id, settings)`, `select_weights(user_id, days)`, `insert_weight(user_id, weight_kg)`, `select_chat(user_id)`, `upsert_chat(user_id, messages)`, `select_foods(user_id)`, `insert_food(user_id, food)`, `update_food_row(user_id, food_id, changes)`, `delete_food_row(user_id, food_id)`, `insert_plan(user_id, plan)`, `select_plans(user_id)`, `select_plan(user_id, plan_id)`, `delete_plan_row(user_id, plan_id)` |
 
 ## Tests
 - `test_accounts.py`: two users on a fake Supabase, every endpoint.
+- `test_coach.py`: the chat coach with the real ADK and fake Gemini answers.
 - `check_accounts.py`: the same checks on the real Supabase, with two temporary users that it deletes.
 - `backup.py`: saves every table to `backups/`, which git ignores.
 

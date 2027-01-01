@@ -7,6 +7,7 @@ LIMITS = {
     "ai": (20, "AI requests"),
     "photo": (20, "photo uploads"),
     "search": (50, "food searches"),
+    "chat": (20, "coach messages"),
 }
 
 

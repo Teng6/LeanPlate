@@ -15,4 +15,6 @@
 - **Minimum calories: 1200 female, 1500 male.** A flat -500 can go too low for small people.
 - **Meal plan:** Gemini makes whole meals and code does the math. This replaces the PuLP solver, which made tiny portions.
 - **Meal plan over budget:** show it and say by how much. Do not shrink the food.
-- **Chat coach:** discuss after the MVP.
+- **Chat coach with Google ADK, inside the backend.** It uses the same models as the rest and can only read.
+- **Chat memory in Supabase,** one row per user. Memory on the server would be lost at every restart.
+- **The coach has its own daily limit,** so chatting does not use up meal logging.

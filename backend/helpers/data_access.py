@@ -144,6 +144,16 @@ def insert_weight(user_id, weight_kg):
     db.table("weight_logs").insert({"user_id": user_id, "weight_kg": weight_kg}).execute()
 
 
+def select_chat(user_id):
+    """The user's last messages with the coach, oldest first."""
+    rows = db.table("chat_memory").select("messages").eq("user_id", user_id).execute().data
+    return rows[0]["messages"] if rows else []
+
+
+def upsert_chat(user_id, messages):
+    db.table("chat_memory").upsert({"user_id": user_id, "messages": messages}, on_conflict="user_id").execute()
+
+
 def select_foods(user_id):
     return (
         db.table("foods")

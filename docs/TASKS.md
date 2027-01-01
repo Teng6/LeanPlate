@@ -45,5 +45,12 @@ Plan: `docs/superpowers/specs/2027-01-01-accounts-design.md`. Live since 2027-01
 - [x] Tests with two accounts
 - [x] New design: account screens and settings
 
+## H. Chat coach
+- [x] Backend: POST /chat, read-only tools, memory, tests
+- [x] SQL: the "Chat coach" part of `backend/migration.sql`, run on 2027-01-01
+- [x] `check_accounts.py` on the real Supabase
+- [ ] Privacy page: saved chats, and meals, weight and targets sent to Google
+- [ ] Screen
+
 ## Later
-- Chat coach, voice input
+- Voice input

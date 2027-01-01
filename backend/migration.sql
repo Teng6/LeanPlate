@@ -259,3 +259,17 @@ grant select, insert, update, delete on public.daily_usage to service_role;
 grant usage on sequence public.settings_id_seq to service_role;
 
 notify pgrst, 'reload schema';
+
+-- Chat coach. Run only from here down, before the deploy.
+-- The last messages of each user, one row per user. Deleting a user deletes them.
+create table if not exists public.chat_memory (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  messages jsonb not null
+);
+alter table public.chat_memory enable row level security;
+
+-- Only the backend may use it.
+revoke all on public.chat_memory from public, anon, authenticated;
+grant select, insert, update, delete on public.chat_memory to service_role;
+
+notify pgrst, 'reload schema';

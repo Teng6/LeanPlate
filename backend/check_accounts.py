@@ -8,7 +8,7 @@ with their rows and photos. It makes no AI, web or USDA calls.
 import os
 import secrets
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 EGG = {
@@ -71,6 +71,14 @@ def cross_check(a, b, a_id, b_id, eaten_at, same_request_id=True):
             foods = ok(client.get("/foods/search?query=egg&hide_disliked=true"))["foods"]
             test.assertEqual(len(foods), count)
 
+    # the coach gets the user's own id and chat
+    with patch("features.coach.run_coach", new=AsyncMock(side_effect=lambda user_id, messages, message: f"to {message}")) as coach:
+        for client, name in ((a, "a"), (b, "b"), (a, "a2")):
+            reply = ok(client.post(f"/chat?user_id={b_id}", json={"message": name, "user_id": b_id}))
+            test.assertEqual(reply, {"reply": f"to {name}"})
+    chat = [{"role": "user", "text": "a"}, {"role": "coach", "text": "to a"}]
+    test.assertEqual([call.args[:2] for call in coach.call_args_list], [(a_id, []), (b_id, []), (a_id, chat)])
+
     # photos
     photo = ok(a.post("/photos", files=PHOTO, data={"user_id": b_id}))["photo_path"]
     test.assertTrue(photo.startswith(f"{a_id}_"), photo)
@@ -113,10 +121,12 @@ def limit_check(a, b):
         "ai": lambda client: client.post("/meals/analyze", data={"text": "egg"}),
         "photo": lambda client: client.post("/photos", files=PHOTO),
         "search": lambda client: client.get("/foods/search?query=egg"),
+        "chat": lambda client: client.post("/chat", json={"message": "hi"}),
     }
     with (
         patch("features.meal_logging.search_usda", return_value=[]),
         patch("features.meal_logging.ask_gemini") as ai,
+        patch("features.coach.run_coach", new=AsyncMock(return_value="hi")),
     ):
         ai.return_value.items = []
         for kind, call in calls.items():
@@ -156,6 +166,7 @@ def main():
         for name, (column, parent) in parents.items():
             kept = {row["id"] for row in rows[parent]}
             rows[name] = [row for row in read_all(name) if row[column] in kept]
+        rows["chat_memory"] = [row for row in read_all("chat_memory", ("user_id",)) if row["user_id"] not in skip]
         usage = read_all("daily_usage", ("user_id", "day", "kind"))
         rows["daily_usage"] = [row for row in usage if row["user_id"] not in skip]
         files = db.storage.from_("meal-photos").list(options={"limit": 1000})
@@ -176,7 +187,7 @@ def main():
     def browser_check(token):
         """The key in the browser must not open any table, function or photo, also with a login."""
         headers = {"apikey": public_key, "Authorization": f"Bearer {token}"}
-        for name in (*owned, *parents, "daily_usage"):
+        for name in (*owned, *parents, "daily_usage", "chat_memory"):
             reply = httpx.get(f"{url}/rest/v1/{name}?select=*", headers=headers, timeout=30)
             test.assertTrue(reply.status_code in (401, 403) or reply.json() == [], f"{name} is open")
         body = {"p_user_id": users[0], "p_kind": "ai", "p_max": 99}
@@ -217,6 +228,8 @@ def main():
             rows = read_all(name)
             test.assertEqual([row for row in rows if row["user_id"] == users[0]], [], name)
             test.assertEqual([row for row in rows if row["user_id"] == users[1]], b_rows[name], name)
+        test.assertEqual(data_access.select_chat(users[0]), [])
+        test.assertNotEqual(data_access.select_chat(users[1]), [])
         test.assertEqual(len(data_access.select_user_photos(users[1])), 1)
         test.assertEqual(a.post("/foods", json=EGG).status_code, 502)  # the old token can save nothing
         print("ok   deleting account A deletes its rows and photos, and nothing of B")
