@@ -179,6 +179,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .macro-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .macro-summary article { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--outline-variant); border-radius: 16px; background: var(--container); padding: 16px; }
 .macro-summary strong { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 32px; letter-spacing: -.6px; }
+.macro-summary .macro-large { font-size: 19px; }
 .macro-summary small { margin-left: 4px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0; }
 .welcome { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 32px 0; text-align: center; }
 .welcome-copy { max-width: 260px; display: flex; flex-direction: column; gap: 4px; }
@@ -640,6 +641,9 @@ dialog.add-food-panel:not([open]) { display: none; }
 /* Has its own room at the end of the page, so it covers nothing there. Taps go through it. */
 .page-messages { position: sticky; z-index: 40; bottom: calc(var(--tab-bar) + 12px); min-height: 70px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 12px; pointer-events: none; }
 .page-messages .status { position: static; }
+.message-close { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; }
+.message-close span { flex: 1; }
+.message-close button { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 9999px; background: transparent; padding: 0; pointer-events: auto; }
 .error:has(~ .undo-remove) { bottom: calc(var(--composer) + 82px); }
 .undo-remove, .totals-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .undo-remove button, .totals-error button { min-height: 44px; flex: none; border: 1px solid var(--outline); border-radius: 9999px; background: var(--container-high); padding: 8px 16px; font-weight: 600; }

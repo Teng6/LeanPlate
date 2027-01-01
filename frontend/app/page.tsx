@@ -176,6 +176,9 @@ const focusNode = (node: HTMLElement | null) => node?.focus();
 // Runs once per error. In the middle of the screen, the fixed composer hides neither the error nor the button below it.
 const showError = (node: HTMLElement | null) => node?.scrollIntoView({ block: "center" });
 
+// Four digits and a decimal are too wide for a tile at the normal size.
+const macroSize = (grams: number) => (Number(format(grams)) >= 1000 ? "macro-large" : undefined);
+
 function MealError({ text }: { text: string }) {
   return text && <p className="field-error" role="alert" ref={showError}>{text}</p>;
 }
@@ -469,7 +472,7 @@ export default function Home() {
     },
   });
 
-  const thumbQueue = useThumbs(api);
+  const thumbQueue = useThumbs(api, setStatus);
 
   const goBack = () => {
     // Only entries we pushed have this mark. A view opened by its link has nothing behind it.
@@ -799,6 +802,22 @@ export default function Home() {
   const planWorking = plan.working === "make" || plan.working === "remake";
   const addRatio = gramsError(Number(addGrams)) ? 0 : Number(addGrams) / 100;
   const caloriePercent = goals ? (number(totals.calories) / goals.calories) * 100 : 0;
+  const mealMessage = error && foods.length > 0 && (
+    <>
+      <span role="alert">Meal not saved. {error}</span>
+      <button
+        type="button"
+        aria-label="Close message"
+        onClick={() => {
+          setError("");
+          // This button goes away, so give the focus to the title, or on Home to the unsaved meal.
+          document.querySelector<HTMLElement>("#page-title, .resume")?.focus({ preventScroll: true });
+        }}
+      >
+        <CloseIcon />
+      </button>
+    </>
+  );
   return (
     <main className={`app-shell${mealView ? "" : " app-shell--page"}`}>
       {view === "home" && (
@@ -833,17 +852,17 @@ export default function Home() {
             <div className="macro-summary">
               <article>
                 <span>Protein</span>
-                <strong>{totalsLoading || totalsError ? "—" : format(totals.protein)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
+                <strong className={macroSize(totals.protein)}>{totalsLoading || totalsError ? "—" : format(totals.protein)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
                 {goals && <span>/ {format(goals.protein)}g</span>}
               </article>
               <article>
                 <span>Carbs</span>
-                <strong>{totalsLoading || totalsError ? "—" : format(totals.carbs)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
+                <strong className={macroSize(totals.carbs)}>{totalsLoading || totalsError ? "—" : format(totals.carbs)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
                 {goals && <span>/ {format(goals.carbs)}g</span>}
               </article>
               <article>
                 <span>Fats</span>
-                <strong>{totalsLoading || totalsError ? "—" : format(totals.fats)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
+                <strong className={macroSize(totals.fats)}>{totalsLoading || totalsError ? "—" : format(totals.fats)}<small>{totalsLoading || totalsError ? "" : "g"}</small></strong>
                 {goals && <span>/ {format(goals.fats)}g</span>}
               </article>
             </div>
@@ -1141,10 +1160,10 @@ export default function Home() {
         </section>
       )}
 
-      {view === "home" && error && foods.length > 0 && <div className="error" role="alert">{error}</div>}
+      {view === "home" && mealMessage && <div className="error message-close">{mealMessage}</div>}
       {mealView ? status && <div className="status" role="status">{status}</div> : (
         <div className="page-messages">
-          {error && foods.length > 0 && <div className="status" role="alert" ref={makeRoom}>Meal not saved. {error}</div>}
+          {mealMessage && <div className="status message-close" ref={makeRoom}>{mealMessage}</div>}
           {/* Settings already shows its own save error. */}
           {status && !(view === "settings" && status === settingsSave.error) && <div className="status" role="status">{status}</div>}
         </div>

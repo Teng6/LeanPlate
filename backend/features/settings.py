@@ -5,12 +5,14 @@ from helpers.targets import average_weight, calc_targets
 def get_settings():
     settings = select_settings()
     if not settings:
-        return {"settings": None, "daily": None, "weekly": None}
+        return {"settings": None, "calculated_calories": None, "daily": None, "weekly": None}
 
     weight = average_weight(select_weights(7)) or settings["weight_kg"]
-    daily = calc_targets({**settings, "weight_kg": weight})
+    person = {**settings, "weight_kg": weight}
+    daily = calc_targets(person)
+    calculated = calc_targets({**person, "custom_calories": None})["calories"]
     weekly = {key: value * 7 for key, value in daily.items()}
-    return {"settings": settings, "daily": daily, "weekly": weekly}
+    return {"settings": settings, "calculated_calories": calculated, "daily": daily, "weekly": weekly}
 
 
 def save_settings(settings):

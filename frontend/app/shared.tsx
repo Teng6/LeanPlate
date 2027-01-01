@@ -16,11 +16,13 @@ export type Settings = {
   goal: "cut" | "bulk";
   height_unit: "cm" | "ft";
   weight_unit: "kg" | "lb";
+  custom_calories: number | null;
 };
 
 // All null until the user saves settings for the first time.
 export type SettingsData = {
   settings: Settings | null;
+  calculated_calories: number | null;
   daily: Totals | null;
   weekly: Totals | null;
 };

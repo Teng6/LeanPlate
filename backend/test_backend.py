@@ -40,8 +40,11 @@ MEAL = {"name": "Lunch", "meal_slot": "lunch", "eaten_at": "2026-01-01T12:00:00+
 SETTINGS = {
     "sex": "male", "age": 30, "height_cm": 180, "weight_kg": 80,
     "activity": "moderate", "goal": "cut", "height_unit": "cm", "weight_unit": "kg",
+    "custom_calories": None,
 }
 CUT = {"calories": 2259, "protein": 128, "carbs": 295, "fats": 63}
+CUSTOM = {"calories": 2000, "protein": 128, "carbs": 246, "fats": 56}
+NEVER_SAVED = {"settings": None, "calculated_calories": None, "daily": None, "weekly": None}
 ORIGIN = "http://localhost:3000"
 REQUEST_ID = "3f2b8c1e-6d4a-4f7b-9a55-0c1d2e3f4a5b"
 
@@ -257,6 +260,9 @@ class TargetsTest(unittest.TestCase):
             ({**small, "sex": "male", "goal": "bulk"}, (1611, 72, 230, 45)),
             # (300 + 625 - 500 - 161) * 1.2 = 316.8, so even a bulk is 617
             ({**small, "age": 100, "height_cm": 100, "weight_kg": 30, "goal": "bulk"}, (1200, 48, 178, 33)),
+            # the user's own number replaces the calculated one, protein stays
+            ({**SETTINGS, "custom_calories": 2000}, (2000, 128, 246, 56)),
+            ({**SETTINGS, "custom_calories": 10000}, (10000, 128, 1746, 278)),
         ]
         for person, numbers in cases:
             with self.subTest(person):
@@ -303,18 +309,42 @@ class FakeDb:
 class SettingsTest(unittest.TestCase):
     def test_never_saved(self):
         FakeDb(self)
-        self.assertEqual(settings_feature.get_settings(), {"settings": None, "daily": None, "weekly": None})
+        self.assertEqual(settings_feature.get_settings(), NEVER_SAVED)
 
     def test_weight_used(self):
         db = FakeDb(self, SETTINGS)
         weekly = {"calories": 15813, "protein": 896, "carbs": 2065, "fats": 441}
         self.assertEqual(
-            settings_feature.get_settings(), {"settings": SETTINGS, "daily": CUT, "weekly": weekly}
+            settings_feature.get_settings(),
+            {"settings": SETTINGS, "calculated_calories": 2259, "daily": CUT, "weekly": weekly},
         )
         db.weights = [{"weight_kg": 85}, {"weight_kg": 95}]
         result = settings_feature.get_settings()
         self.assertEqual(result["daily"]["protein"], 144)  # 1.6 * 90
         self.assertEqual(result["settings"]["weight_kg"], 80)
+
+    def test_custom_calories(self):
+        db = FakeDb(self)
+        custom = settings_feature.save_settings(Settings(**{**SETTINGS, "custom_calories": 2000}))
+        self.assertEqual(custom, {
+            "settings": {**SETTINGS, "custom_calories": 2000},
+            "calculated_calories": 2259,
+            "daily": CUSTOM,
+            "weekly": {"calories": 14000, "protein": 896, "carbs": 1722, "fats": 392},
+        })
+
+        # a weigh-in keeps the number, only the calculated one and protein follow the weight
+        db.weights = []
+        progress.add_weight(90)
+        self.assertEqual(db.settings, {**SETTINGS, "weight_kg": 90, "custom_calories": 2000})
+        result = settings_feature.get_settings()
+        self.assertEqual(
+            (result["calculated_calories"], result["daily"]["calories"], result["daily"]["protein"]), (2414, 2000, 144)
+        )
+
+        cleared = settings_feature.save_settings(Settings(**{**SETTINGS, "weight_kg": 90}))
+        self.assertIsNone(db.settings["custom_calories"])
+        self.assertEqual((cleared["calculated_calories"], cleared["daily"]["calories"]), (2414, 2414))
 
     def test_save_adds_weigh_in_only_when_weight_changes(self):
         db = FakeDb(self)
@@ -415,6 +445,8 @@ class ProgressTest(unittest.TestCase):
             self.assertIsNone(data_access.select_settings())
             rows.data = [SETTINGS]
             self.assertEqual(data_access.select_settings(), SETTINGS)
+            # every column is read, so a weigh-in does not lose one when it saves the row again
+            self.assertEqual(table.select.call_args.args[0].split(", "), list(SETTINGS))
             data_access.upsert_settings(SETTINGS)
             table.upsert.assert_called_once_with({"id": 1, **SETTINGS})
 
@@ -638,10 +670,32 @@ class EndpointTest(unittest.TestCase):
     def test_settings(self):
         FakeDb(self)
         empty = self.client.get("/settings")
-        self.assertEqual((empty.status_code, empty.json()), (200, {"settings": None, "daily": None, "weekly": None}))
+        self.assertEqual((empty.status_code, empty.json()), (200, NEVER_SAVED))
         saved = self.client.put("/settings", json=SETTINGS)
         self.assertEqual((saved.status_code, saved.json()["settings"], saved.json()["daily"]), (200, SETTINGS, CUT))
         self.assertEqual(self.client.get("/settings").json(), saved.json())
+
+        for sex, calories in (("male", 1500), ("female", 1200), ("male", 10000)):
+            with self.subTest(sex=sex, calories=calories):
+                body = {**SETTINGS, "sex": sex, "custom_calories": calories}
+                custom = self.client.put("/settings", json=body)
+                self.assertEqual((custom.status_code, custom.json()["daily"]["calories"]), (200, calories))
+                self.assertEqual(self.client.get("/settings").json(), custom.json())
+        cleared = self.client.put("/settings", json=SETTINGS)
+        self.assertEqual(cleared.json(), saved.json())
+
+    def test_low_custom_calories(self):
+        with patch.object(main, "save_settings") as save_settings:
+            for sex, calories, least in (("male", 1499, 1500), ("female", 1199, 1200), ("male", 0, 1500)):
+                with self.subTest(sex=sex, calories=calories):
+                    response = self.client.put(
+                        "/settings", json={**SETTINGS, "sex": sex, "custom_calories": calories}
+                    )
+                    self.assertEqual(response.status_code, 422)
+                    error = response.json()["detail"][0]
+                    self.assertEqual(error["loc"], ["body", "custom_calories"])
+                    self.assertIn(f"Daily calories must be at least {least} for {sex}", error["msg"])
+        save_settings.assert_not_called()
 
     def test_bad_settings(self):
         with patch.object(main, "save_settings") as save_settings:
@@ -649,6 +703,8 @@ class EndpointTest(unittest.TestCase):
                 {"sex": "x"}, {"age": 17}, {"age": 101}, {"age": 20.5}, {"height_cm": 99}, {"height_cm": 251},
                 {"weight_kg": 29}, {"weight_kg": 301}, {"weight_kg": None}, {"activity": "x"}, {"goal": "x"},
                 {"height_unit": "in"}, {"weight_unit": "g"}, {"weight_kg": float("nan")}, {"height_cm": float("inf")},
+                {"custom_calories": 2000.5}, {"custom_calories": "x"}, {"custom_calories": 10001},
+                {"sex": "x", "custom_calories": -1},
             ):
                 with self.subTest(change):
                     response = self.client.put(

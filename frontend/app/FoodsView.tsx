@@ -14,7 +14,7 @@ const numberKeys = ["price_per_kg", "calories", "protein", "carbs", "fats"] as c
 type NumberKey = (typeof numberKeys)[number];
 type Errors = Partial<Record<"name" | NumberKey, string>>;
 
-function FoodForm({ api, food, onSaved, onClose }: { api: Api; food: SavedFood | null; onSaved: (name: string) => void; onClose: () => void }) {
+function FoodForm({ food, onSave, onStatus, onClose }: { food: SavedFood | null; onSave: (body: object) => Promise<void>; onStatus: (text: string) => void; onClose: () => void }) {
   const dialogRef = useModal();
   const [name, setName] = useState(food?.name ?? "");
   const [preference, setPreference] = useState<"liked" | "disliked" | "neither">(food?.preference ?? "neither");
@@ -47,15 +47,17 @@ function FoodForm({ api, food, onSaved, onClose }: { api: Api; food: SavedFood |
     saveLock.current = true;
     setSaving(true);
     try {
-      await api(food ? `/foods/${food.id}` : "/foods", "Could not save the food", {
+      await onSave({
         name: name.trim(),
         preference: preference === "neither" ? null : preference,
         ...Object.fromEntries(numberKeys.map((key) => [key, numbers[key].trim() ? parseAmount(numbers[key]) : null])),
-      }, food ? "PUT" : "POST");
-      onSaved(name.trim());
+      });
+      onStatus(`${name.trim()} saved.`);
       dialogRef.current?.close();
     } catch (cause: unknown) {
-      setSaveError(errorText(cause, "Could not save the food"));
+      const reason = errorText(cause, "Could not save the food");
+      if (dialogRef.current) setSaveError(reason);
+      else onStatus(`${name.trim()} was not saved. ${reason}`); // The user left with Back, so the form cannot show it.
     } finally {
       saveLock.current = false;
       setSaving(false);
@@ -145,18 +147,20 @@ function DeleteIcon() {
 
 const thumbs = [{ value: "liked", verb: "Like" }, { value: "disliked", verb: "Dislike" }] as const;
 
-// Lives in page.tsx, so taps that wait for their turn are still known after leaving Foods and coming back.
-export function useThumbs(api: Api) {
+// Lives in page.tsx, so taps and edits that are still saving are known after leaving Foods and coming back.
+export function useThumbs(api: Api, onStatus: (text: string) => void) {
   // What a thumb was last set to, by food id. It shows while it saves (no base), and after that until base is loaded anew.
   const [taps, setTaps] = useState(new Map<number, { preference: SavedFood["preference"]; base?: SavedFood }>());
   const [thumbError, setThumbError] = useState<{ id: number; message: string } | null>(null);
   const [version, setVersion] = useState(0);
+  // Edited foods: null while one saves, then the list that is old since then. Their rows wait for a new list, or old values could be sent back.
+  const [edits, setEdits] = useState(new Map<number, { foods: SavedFood[] } | null>());
   const wanted = useRef(new Map<number, SavedFood["preference"]>());
   const listRef = useRef<{ foods: SavedFood[] } | undefined>(undefined); // The list on screen, if Foods is open.
 
   // One request at a time for each food. A tap while it saves is sent next, so the last tap wins.
   const setPreference = async (food: SavedFood, shown: SavedFood["preference"], preference: SavedFood["preference"]) => {
-    const { id, name, calories, protein, carbs, fats, price_per_kg } = food;
+    const { id } = food;
     const saving = wanted.current.has(id);
     wanted.current.set(id, preference);
     setTaps((current) => new Map(current).set(id, { preference }));
@@ -167,8 +171,17 @@ export function useThumbs(api: Api) {
     do {
       sent = wanted.current.get(id)!;
       try {
-        await api(`/foods/${id}`, "Could not save. Try again", { name, calories, protein, carbs, fats, price_per_kg, preference: sent }, "PUT");
-        onServer = sent;
+        // The PUT sends the whole food, and another device may have changed it since this list was loaded.
+        // shortcut: a change made between this GET and the PUT is lost, upgrade when the backend can save only the preference.
+        const { foods } = await api("/foods", "Could not save. Try again") as { foods: SavedFood[] };
+        const fresh = foods.find((other) => other.id === id);
+        if (fresh) {
+          const { name, calories, protein, carbs, fats, price_per_kg } = fresh;
+          await api(`/foods/${id}`, "Could not save. Try again", { name, calories, protein, carbs, fats, price_per_kg, preference: sent }, "PUT");
+          onServer = sent;
+        } else {
+          onStatus(`Not saved. ${food.name} is no longer in your foods.`); // Not in its row: the new list has no such row.
+        }
       } catch (cause: unknown) {
         if (wanted.current.get(id) === sent) setThumbError({ id, message: errorText(cause, "Could not save. Try again") });
       }
@@ -184,7 +197,25 @@ export function useThumbs(api: Api) {
     setVersion((current) => current + 1); // Loads the list again. Also after an error: a lost reply may have been saved.
   };
 
-  return { taps, thumbError, version, listRef, setPreference };
+  const saveFood = async (id: number | undefined, body: object) => {
+    if (id) setEdits((current) => new Map(current).set(id, null));
+    try {
+      await api(id ? `/foods/${id}` : "/foods", "Could not save the food", body, id ? "PUT" : "POST");
+    } finally {
+      const list = listRef.current;
+      if (id) {
+        setEdits((current) => {
+          const next = new Map(current);
+          if (list) next.set(id, list);
+          else next.delete(id);
+          return next;
+        });
+      }
+      setVersion((current) => current + 1); // Also after an error, as above.
+    }
+  };
+
+  return { taps, thumbError, edits, version, listRef, setPreference, saveFood };
 }
 
 export default function FoodsView({ api, reloadKey, thumbQueue, onStatus }: {
@@ -197,16 +228,13 @@ export default function FoodsView({ api, reloadKey, thumbQueue, onStatus }: {
   const [editing, setEditing] = useState<SavedFood | "new" | null>(null);
   const [deleting, setDeleting] = useState<SavedFood | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
-  const { taps, thumbError, listRef, setPreference } = thumbQueue;
+  const { taps, thumbError, edits, listRef, setPreference, saveFood } = thumbQueue;
   useEffect(() => {
     listRef.current = data;
     return () => {
       listRef.current = undefined;
     };
   }, [data, listRef]);
-
-  // Foods changed in the form, with the list that is old since then. Their rows wait for a new list, or a tap would send the old values back.
-  const [edited, setEdited] = useState(new Map<number, typeof data>());
 
   return (
     <div className="view">
@@ -220,7 +248,8 @@ export default function FoodsView({ api, reloadKey, thumbQueue, onStatus }: {
           {data.foods.map((saved) => {
             const tap = taps.get(saved.id);
             const saving = Boolean(tap && !tap.base);
-            const outdated = edited.has(saved.id) && edited.get(saved.id) === data;
+            const edit = edits.get(saved.id);
+            const outdated = edit === null || edit === data;
             const food = tap && (saving || tap.base === saved) ? { ...saved, preference: tap.preference } : saved;
             return (
               <li className="food-card" key={food.id}>
@@ -258,13 +287,9 @@ export default function FoodsView({ api, reloadKey, thumbQueue, onStatus }: {
       <p className="view-note">Numbers are per 100 g. Meal plans use your prices and numbers first. Disliked foods are never used.</p>
       {editing && (
         <FoodForm
-          api={api}
           food={editing === "new" ? null : editing}
-          onSaved={(name) => {
-            onStatus(`${name} saved.`);
-            if (editing !== "new") setEdited((current) => new Map(current).set(editing.id, listRef.current));
-            load.reload();
-          }}
+          onSave={(body) => saveFood(editing === "new" ? undefined : editing.id, body)}
+          onStatus={onStatus}
           onClose={() => setEditing(null)}
         />
       )}

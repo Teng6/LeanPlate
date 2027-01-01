@@ -3,7 +3,7 @@ import {
   Api, LoadNote, PageHeader, Settings, SettingsData, format, formatCalories, fromKg, macros, parseInput, slotName, toKg, weightError,
 } from "./shared";
 
-type Field = "sex" | "age" | "height" | "weight" | "activity" | "goal";
+type Field = "sex" | "age" | "height" | "weight" | "activity" | "goal" | "calories";
 
 // height_cm and weight_kg only change when the user types, so switching units never rounds them.
 // The form is the saved settings with the user's edits on top.
@@ -20,6 +20,7 @@ export type Form = {
   ft: string;
   inches: string;
   weight: string;
+  calories: string;
 };
 
 function heightText(height: number) {
@@ -41,15 +42,24 @@ function feetToCm(ft: string, inches: string) {
 function toForm(saved: Settings | null, edits: Partial<Form>): Form {
   const base = saved ?? {
     sex: "" as const, age: "", height_cm: NaN, weight_kg: NaN, activity: "" as const, goal: "" as const,
-    height_unit: "cm" as const, weight_unit: "kg" as const,
+    height_unit: "cm" as const, weight_unit: "kg" as const, custom_calories: null,
   };
   return {
     ...base,
     age: String(base.age),
     ...heightText(base.height_cm),
     weight: weightText(base.weight_kg, edits.weight_unit ?? base.weight_unit),
+    calories: String(base.custom_calories ?? ""),
     ...edits,
   };
+}
+
+// The same limits as the backend.
+function caloriesError(value: string, sex: Form["sex"]) {
+  const calories = parseInput(value);
+  const least = sex === "male" ? 1500 : 1200;
+  if (!value.trim() || (Number.isInteger(calories) && calories >= least && calories <= 10000)) return undefined;
+  return `Enter a whole number from ${least} to 10000${sex && ` for ${sex}`}, without a comma, or leave it empty`;
 }
 
 function findErrors(form: Form) {
@@ -66,6 +76,8 @@ function findErrors(form: Form) {
   if (weight) errors.weight = weight;
   if (!form.activity) errors.activity = "Choose how active you are";
   if (!form.goal) errors.goal = "Choose a goal";
+  const calories = caloriesError(form.calories, form.sex);
+  if (calories) errors.calories = calories;
   return errors;
 }
 
@@ -200,6 +212,7 @@ export default function SettingsView({ api, data, loading, weighing, error, edit
         goal: form.goal,
         height_unit: form.height_unit,
         weight_unit: form.weight_unit,
+        custom_calories: form.calories.trim() ? Number(form.calories) : null,
       }, "PUT") as SettingsData);
       setEdits((current) => (current === edits ? {} : current)); // Keep what was typed while saving.
       setSaved(true);
@@ -221,7 +234,11 @@ export default function SettingsView({ api, data, loading, weighing, error, edit
           options={[{ value: "male", label: "Male" }, { value: "female", label: "Female" }]}
           value={form.sex}
           error={errors.sex}
-          onChange={(sex) => change({ sex }, "sex")}
+          onChange={(sex) => {
+            change({ sex }, "sex");
+            // The minimum depends on the sex, so a number that was fine can be too low now.
+            setErrors({ ...errors, sex: undefined, calories: caloriesError(form.calories, sex) });
+          }}
         />
 
         <div>
@@ -280,10 +297,10 @@ export default function SettingsView({ api, data, loading, weighing, error, edit
           name="activity"
           legend="Activity"
           options={[
-            { value: "sedentary", label: "Sedentary", hint: "Little or no exercise" },
-            { value: "light", label: "Light", hint: "1 to 3 days a week" },
-            { value: "moderate", label: "Moderate", hint: "3 to 5 days a week" },
-            { value: "heavy", label: "Heavy", hint: "6 to 7 days a week" },
+            { value: "sedentary", label: "Sedentary", hint: "Mostly sitting, little or no exercise" },
+            { value: "light", label: "Light", hint: "Mostly sitting, plus some walking or workouts" },
+            { value: "moderate", label: "Moderate", hint: "On your feet a lot, or hard workouts most days" },
+            { value: "heavy", label: "Heavy", hint: "Physical job, or very hard training almost daily" },
           ]}
           value={form.activity}
           error={errors.activity}
@@ -297,11 +314,19 @@ export default function SettingsView({ api, data, loading, weighing, error, edit
           error={errors.goal}
           onChange={(goal) => change({ goal }, "goal")}
         />
+        <div className="field">
+          <span className="confirm-label">Your own daily calories (optional)</span>
+          <NumberInput id="calories" label="Your own daily calories, optional" unit="kcal" value={form.calories} error={errors.calories} onChange={(calories) => change({ calories }, "calories")} />
+          <FieldError name="calories" error={errors.calories} />
+          <p className="view-note">
+            Leave empty to use the calculated number{data.calculated_calories === null ? "." : `. For your saved profile: ${formatCalories(data.calculated_calories)} kcal`}
+          </p>
+        </div>
       </section>
 
       {daily && weekly && (
         <section className="view-section">
-          <h2 className="confirm-label">Calculated targets</h2>
+          <h2 className="confirm-label">{data.settings?.custom_calories ? "Your targets" : "Calculated targets"}</h2>
           <div className="field-pair">
             {([["Daily", daily], ["Weekly", weekly]] as const).map(([name, target]) => (
               <article className="confirm-card target-card" key={name}>
@@ -315,6 +340,7 @@ export default function SettingsView({ api, data, loading, weighing, error, edit
               </article>
             ))}
           </div>
+          <p className="view-note">This is an estimate. Check your weight for 2–3 weeks, then adjust.</p>
         </section>
       )}
 

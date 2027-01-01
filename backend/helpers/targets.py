@@ -15,7 +15,7 @@ def calc_targets(settings):
     base += 5 if settings["sex"] == "male" else -161
 
     calories = round(base * ACTIVITY[settings["activity"]] + GOAL[settings["goal"]])
-    calories = max(MIN_CALORIES[settings["sex"]], calories)
+    calories = settings["custom_calories"] or max(MIN_CALORIES[settings["sex"]], calories)
     protein = round(1.6 * kg)
     fats = round(calories * 0.25 / 9)
     carbs = max(0, round((calories - protein * 4 - fats * 9) / 4))

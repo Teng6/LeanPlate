@@ -73,7 +73,7 @@ def insert_meal(meal):
 def select_settings():
     rows = (
         db.table("settings")
-        .select("sex, age, height_cm, weight_kg, activity, goal, height_unit, weight_unit")
+        .select("sex, age, height_cm, weight_kg, activity, goal, height_unit, weight_unit, custom_calories")
         .eq("id", 1)
         .execute()
         .data

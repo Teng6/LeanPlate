@@ -44,7 +44,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 | meals | id, name, meal_slot, eaten_at, photo_path, price, request_id (unique, may be empty) |
 | food_items | id, meal_id (to meals), name, grams, calories, protein, carbs, fats |
 | foods | id, name, calories, protein, carbs, fats, price_per_kg, preference |
-| settings | id, sex, age, height_cm, weight_kg, activity, goal, height_unit, weight_unit |
+| settings | id, sex, age, height_cm, weight_kg, activity, goal, height_unit, weight_unit, custom_calories (whole number, may be empty) |
 | weight_logs | id, weight_kg, logged_at |
 | meal_plans | id, created_at, weekly_budget, meal_slots (list), variety, daily_calories, daily_protein, daily_carbs, daily_fats, request_id (unique, may be empty) |
 | plan_items | id, plan_id (to meal_plans), day, meal_slot, dish, name, grams, calories, protein, carbs, fats, price |
@@ -65,6 +65,7 @@ The screens talk only to the backend. Only the backend holds secret keys.
 - Protein: 1.6 g per kg. Fat: 25% of calories. Carbs: the rest.
 - Weight used: average of weigh-ins from the last 7 days. If there are none, the weight in settings.
 - Minimum calories, for both goals: 1200 female, 1500 male. Fat and carbs use the final calories.
+- `custom_calories` in settings is the user's own daily number. If set, it replaces the calculated calories, also for fat, carbs and the weekly target. Protein stays 1.6 g per kg. Empty means use the calculated number. It must be a whole number from the minimum above to 10,000. Other values: 422.
 - Results are whole numbers. Carbs never go below 0.
 - Weekly target is daily times 7. It is calculated, not saved.
 - `weight_kg` in settings is always the latest weight. The weigh-in is saved before the settings, so trying again after an error cannot lose it.
@@ -97,8 +98,8 @@ The screens talk only to the backend. Only the backend holds secret keys.
 ### Settings, progress, cleanup
 | Endpoint | What it does |
 |---|---|
-| GET /settings | Info, daily targets, weekly target. All null if never saved. |
-| PUT /settings | Save info, goal, units. Returns the same as GET. Adds a weigh-in on the first save or when the weight changes. |
+| GET /settings | Info, `daily` and `weekly` targets in use, and `calculated_calories` (the calculated daily number, also when `custom_calories` is set). All null if never saved. |
+| PUT /settings | Save info, goal, units, `custom_calories` (empty or left out clears it). Returns the same as GET. Adds a weigh-in on the first save or when the weight changes. |
 | GET /history?days=7 or 30 | Calories, macros, money spent per day. One entry per day, oldest first, ending today. Empty days are 0. Other `days` values: 422. |
 | GET /weights?days=7 or 30 | Weigh-ins, oldest first. Other `days` values: 422. |
 | POST /weights | Add a weigh-in (30 to 300 kg). Also updates the weight in settings, if saved. |

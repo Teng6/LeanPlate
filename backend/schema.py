@@ -3,6 +3,8 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+from helpers.targets import MIN_CALORIES
+
 MealSlot = Literal["breakfast", "lunch", "dinner", "snack", "pre_workout", "post_workout"]
 
 
@@ -145,3 +147,12 @@ class Settings(BaseModel):
     goal: Literal["cut", "bulk"]
     height_unit: Literal["cm", "ft"]
     weight_unit: Literal["kg", "lb"]
+    custom_calories: int | None = Field(None, le=10000)  # empty means use the calculated number
+
+    @field_validator("custom_calories")
+    @classmethod
+    def check_custom_calories(cls, calories, info):
+        sex = info.data.get("sex")  # missing if it was wrong, and that has its own error
+        if sex and calories is not None and calories < MIN_CALORIES[sex]:
+            raise ValueError(f"Daily calories must be at least {MIN_CALORIES[sex]} for {sex}")
+        return calories

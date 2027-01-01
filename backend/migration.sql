@@ -123,4 +123,7 @@ $$;
 revoke execute on function public.count_try(text, text, boolean, int, int) from public, anon, authenticated;
 grant execute on function public.count_try(text, text, boolean, int, int) to service_role;
 
+-- The user's own daily calories. Empty means use the calculated number.
+alter table public.settings add column if not exists custom_calories integer;
+
 notify pgrst, 'reload schema';
