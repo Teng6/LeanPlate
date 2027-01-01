@@ -1,10 +1,9 @@
 # Run: python -m unittest test_backend
+import hmac
 import io
 import json
 import os
-import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
@@ -25,7 +24,7 @@ with (
     patch("supabase.create_client"),
 ):
     import main
-    from features import cleanup, meal_logging, progress, settings as settings_feature
+    from features import cleanup, progress, settings as settings_feature
     from helpers import USDA_client, ai_client, data_access, web_client
 
 from fastapi.testclient import TestClient
@@ -34,7 +33,7 @@ from pydantic import BaseModel, ValidationError
 from helpers.food_numbers import add_up, scale_food
 from helpers.targets import average_weight, calc_targets
 from redact import redact
-from schema import Food, Meal, Settings
+from schema import Food, Settings
 
 RICE = {"name": "rice", "grams": 100, "calories": 130, "protein": 2.7, "carbs": 28, "fats": 0.3}
 MEAL = {"name": "Lunch", "meal_slot": "lunch", "eaten_at": "2026-01-01T12:00:00+08:00", "items": [RICE]}
@@ -44,6 +43,7 @@ SETTINGS = {
 }
 CUT = {"calories": 2259, "protein": 128, "carbs": 295, "fats": 63}
 ORIGIN = "http://localhost:3000"
+REQUEST_ID = "3f2b8c1e-6d4a-4f7b-9a55-0c1d2e3f4a5b"
 
 
 def setUpModule():
@@ -419,46 +419,14 @@ class ProgressTest(unittest.TestCase):
             table.upsert.assert_called_once_with({"id": 1, **SETTINGS})
 
 
-class SaveMealTest(unittest.TestCase):
-    def setUp(self):
-        self.rows = []
-        for name in ("select_meals", "insert_meal"):
-            fake = patch.object(meal_logging, name, getattr(self, name))
-            fake.start()
-            self.addCleanup(fake.stop)
-
-    def select_meals(self, days):
-        self.assertEqual(days, 2)  # a retry just after midnight finds yesterday's meal
-        return list(self.rows)
-
-    def insert_meal(self, meal):
-        time.sleep(0.05)
-        # like the database: UTC, no zeros at the end
-        eaten_at = meal.eaten_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f").rstrip("0") + "+00:00"
-        self.rows.append({"id": len(self.rows) + 1, "eaten_at": eaten_at})
-        return len(self.rows)
-
-    def test_save_again(self):
-        for eaten_at, meal_id in (
-            ("2026-01-01T12:00:00.120+08:00", 1),
-            ("2026-01-01T04:00:00.12Z", 1),
-            ("2026-01-01T12:00:00.121+08:00", 2),  # the same foods, logged again
-            ("2026-01-01T12:00:00.120+08:00", 1),
-        ):
-            with self.subTest(eaten_at):
-                self.assertEqual(meal_logging.save_meal(Meal(**{**MEAL, "eaten_at": eaten_at})), meal_id)
-
-    def test_save_again_while_the_first_save_runs(self):
-        with ThreadPoolExecutor(3) as pool:
-            self.assertEqual(list(pool.map(meal_logging.save_meal, [Meal(**MEAL)] * 3)), [1, 1, 1])
-
-
 class EndpointTest(unittest.TestCase):
     def setUp(self):
         env = patch.dict(os.environ, DUMMY_ENV)
         env.start()
         self.addCleanup(env.stop)
-        self.addCleanup(main.wrong_tries.clear)
+        fake = patch.object(main, "count_try", return_value=True)
+        self.count_try = fake.start()
+        self.addCleanup(fake.stop)
         self.client = TestClient(main.app, headers={"X-Passcode": "test-pass", "Origin": ORIGIN})
 
     def check(self, response, status, detail):
@@ -487,66 +455,67 @@ class EndpointTest(unittest.TestCase):
             headers = {"X-Passcode": passcode, "CF-Connecting-IP": address, **headers}
             return self.client.get("/history?days=7", headers=headers)
 
-        blocked = "Too many wrong passcode tries. Wait 15 minutes and try again"
-        with (
-            patch.object(main, "time") as clock,
-            patch.object(main, "get_history", return_value=[]),
-        ):
-            clock.monotonic.return_value = 1000
-            for _ in range(25):  # an empty passcode is not a try
-                self.check(get(""), 401, "Wrong passcode")
-            for i in range(19):
-                for _ in range(3):  # the app sends a wrong passcode with several requests
-                    self.check(get(f"nope {i}"), 401, "Wrong passcode")
-            self.assertEqual(get("test-pass").status_code, 200)  # and does not clear the count
-            clock.monotonic.return_value = 1100
-            self.check(get("nope"), 401, "Wrong passcode")
-            self.assertNotIn("nope", str(main.wrong_tries))
+        with patch.object(main, "get_history", return_value=[]):
+            self.check(get(""), 401, "Wrong passcode")  # an empty passcode is not a try
+            self.count_try.assert_not_called()
 
-            for passcode in ("nope", "new", "test-pass"):
-                self.check(get(passcode), 429, blocked)
-            self.check(get("test-pass", **{"X-Forwarded-For": "3.3.3.3"}), 429, blocked)
-            self.check(get(""), 401, "Wrong passcode")
-            self.assertEqual(get("test-pass", "2.2.2.2").status_code, 200)
-
-            clock.monotonic.return_value = 1899
-            self.check(get("nope"), 429, blocked)
-            clock.monotonic.return_value = 1900  # the blocked tries did not make it longer
+            for passcode in ("nope", "nope", "nope 2"):
+                self.check(get(passcode), 401, "Wrong passcode")
             self.assertEqual(get("test-pass").status_code, 200)
+            calls = [call.args for call in self.count_try.call_args_list]
+            self.assertEqual([(address, *rest) for address, _, *rest in calls], [
+                *[("1.1.1.1", True, 20, 900)] * 3, ("1.1.1.1", False, 20, 900),
+            ])
+            # the same wrong passcode has the same digest, so the database counts it once
+            digests = [call[1] for call in calls]
+            self.assertEqual((digests[0], len(set(digests))), (digests[1], 3))
+            self.assertEqual(digests[0], hmac.new(b"dummy", b"nope", "sha256").hexdigest())
 
-            clock.monotonic.return_value = 3000
-            self.check(get("nope", "2.2.2.2"), 401, "Wrong passcode")
-            self.assertEqual(list(main.wrong_tries), ["2.2.2.2"])  # old addresses are dropped
+            self.count_try.return_value = False
+            blocked = "Too many wrong passcode tries. Wait 15 minutes and try again"
+            for passcode in ("nope", "test-pass"):
+                self.check(get(passcode, **{"X-Forwarded-For": "3.3.3.3"}), 429, blocked)
+                self.assertEqual(self.count_try.call_args.args[0], "1.1.1.1")
+            self.check(get(""), 401, "Wrong passcode")
 
-    def test_wrong_passcode_limit_ipv6(self):
-        passcodes = iter(range(100))
+    def test_wrong_passcode_address(self):
+        for address, group in (
+            ("2001:db8:1:2:3::4", "2001:db8:1:2::"),
+            ("2001:db8:1:2:ffff::1", "2001:db8:1:2::"),
+            ("2001:db8:1:3::1", "2001:db8:1:3::"),
+            ("::ffff:1.2.3.4", "1.2.3.4"),
+            ("1.2.3.4", "1.2.3.4"),
+            *((odd, odd) for odd in ("not an address", "1.2.3.4:80", "2001:db8::/64")),
+            ("fe80::1%eth0", "fe80::"),
+            (None, "testclient"),  # no Cloudflare in front
+        ):
+            with self.subTest(address):
+                headers = {"X-Passcode": "nope", **({"CF-Connecting-IP": address} if address else {})}
+                self.check(self.client.get("/today", headers=headers), 401, "Wrong passcode")
+                self.assertEqual(self.count_try.call_args.args[0], group)
 
-        def get(address):
-            headers = {"X-Passcode": f"nope {next(passcodes)}", "CF-Connecting-IP": address}
-            return self.client.get("/today", headers=headers).status_code
+    def test_passcode_count_down(self):
+        self.count_try.side_effect = RuntimeError("db down test-pass")
+        for passcode in ("nope", "test-pass"):
+            out = io.StringIO()
+            with (
+                self.subTest(passcode),
+                patch.object(main, "get_today") as get_today,
+                redirect_stdout(out),
+            ):
+                response = self.client.get("/today", headers={"X-Passcode": passcode})
+                self.check(response, 503, "Could not check the passcode. Try again")
+                get_today.assert_not_called()
+            self.assertIn("RuntimeError db down [redacted]", out.getvalue())
 
-        self.assertEqual({get(f"2001:db8:1:2:{i}::{i}") for i in range(1, 21)}, {401})
-        self.assertEqual(get("2001:db8:1:2:ffff::1"), 429)
-        self.assertEqual(get("2001:db8:1:3::1"), 401)
-
-        self.assertEqual({get("::ffff:1.2.3.4") for _ in range(20)}, {401})
-        self.assertEqual(get("1.2.3.4"), 429)
-        self.assertEqual(get("::ffff:1.2.3.5"), 401)
-
-        for odd in ("not an address", "1.2.3.4:80", "2001:db8::/64", "fe80::1%eth0"):
-            self.assertEqual(get(odd), 401)
-
-    def test_wrong_passcode_limit_without_cloudflare(self):
-        for i, status in enumerate([401] * 20 + [429]):
-            self.assertEqual(self.client.get("/today", headers={"X-Passcode": f"nope {i}"}).status_code, status)
-        self.assertEqual(list(main.wrong_tries), ["testclient"])
-
-    def test_wrong_passcode_limit_at_the_same_moment(self):
-        with ThreadPoolExecutor(30) as pool:
-            statuses = list(pool.map(
-                lambda i: self.client.get("/today", headers={"X-Passcode": f"nope {i}"}).status_code, range(60)
-            ))
-        self.assertEqual((statuses.count(401), statuses.count(429)), (20, 40))
+    def test_count_try_call(self):
+        for allowed in (True, False):
+            with patch.object(data_access, "db") as db:
+                db.rpc.return_value.execute.return_value.data = allowed
+                self.assertIs(data_access.count_try("1.1.1.1", "abc", True, 20, 900), allowed)
+            db.rpc.assert_called_once_with("count_try", {
+                "p_address": "1.1.1.1", "p_digest": "abc", "p_wrong": True, "p_max": 20, "p_seconds": 900,
+            })
 
     def test_infinite_numbers(self):
         rice = '{"name": "rice", "grams": %s, "calories": %s, "protein": 1, "carbs": 1, "fats": 1}'
@@ -571,8 +540,9 @@ class EndpointTest(unittest.TestCase):
                     self.assertEqual(response.headers["access-control-allow-origin"], ORIGIN)
         save_meal.assert_not_called()
 
+        detail = "With these grams this food goes over 10,000 kcal or 10,000 g of a nutrient. Use fewer grams"
         too_big = {"food": {**RICE, "grams": 1}, "grams": 10000}  # 1300000 kcal
-        self.check(self.client.post("/foods/scale", json=too_big), 400, "These grams do not work for this food")
+        self.check(self.client.post("/foods/scale", json=too_big), 400, detail)
 
     def test_passcode_not_set(self):
         for value in ("", None):
@@ -728,15 +698,23 @@ class EndpointTest(unittest.TestCase):
                 self.check(self.client.post("/meals/analyze", data={"text": "x"}), 503, "AI is busy, try again")
         self.assertIn("Food search failed ValueError bad [redacted]", out.getvalue())
 
-    def test_insert_meal_is_one_call(self):
-        with patch.object(data_access, "db") as db:
-            db.rpc.return_value.execute.return_value.data = 7
-            self.assertEqual(data_access.insert_meal(Meal(**MEAL)), 7)
+    def test_save_meal_is_one_call(self):
+        for request_id in (REQUEST_ID, None):  # an older app sends no id
+            with self.subTest(request_id), patch.object(data_access, "db") as db:
+                db.rpc.return_value.execute.return_value.data = 7
+                body = {**MEAL, "request_id": request_id} if request_id else MEAL
+                self.assertEqual(self.client.post("/meals", json=body).json(), {"meal_id": 7})
 
-        row = {**MEAL, "photo_path": None, "price": None}
-        items = row.pop("items")
-        db.rpc.assert_called_once_with("save_meal", {"p_meal": row, "p_items": items})
-        db.table.assert_not_called()
+                row = {**MEAL, "photo_path": None, "price": None, "request_id": request_id}
+                items = row.pop("items")
+                db.rpc.assert_called_once_with("save_meal", {"p_meal": row, "p_items": items})
+                db.table.assert_not_called()
+
+    def test_bad_request_id(self):
+        with patch.object(main, "save_meal") as save_meal:
+            response = self.client.post("/meals", json={**MEAL, "request_id": "nope"})
+        self.assertEqual(response.status_code, 422)
+        save_meal.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -2,12 +2,12 @@
 
 import Image from "next/image";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import FoodsView from "./FoodsView";
-import { PlanView, SavedPlanView, usePlan } from "./PlanView";
+import FoodsView, { useThumbs } from "./FoodsView";
+import { PlanView, SavedPlanView, SavedPlansView, usePlan } from "./PlanView";
 import ProgressView from "./ProgressView";
-import SettingsView from "./SettingsView";
+import SettingsView, { Form as SettingsForm } from "./SettingsView";
 import {
-  CloseIcon, GoalsNotice, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, number, parseAmount, priceError, slotName,
+  BackButton, CalendarIcon, CloseIcon, FoodResult, GoalsNotice, Macros, SearchBox, SearchIcon, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, newId, number, parseAmount, priceError, slotName,
 } from "./shared";
 
 function CameraIcon() {
@@ -15,15 +15,6 @@ function CameraIcon() {
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M8.5 5.5 10 3h4l1.5 2.5H18a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3h2.5Z" />
       <circle cx="12" cy="12.5" r="3.5" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="10.5" cy="10.5" r="6.5" />
-      <path d="m15.5 15.5 5 5" />
     </svg>
   );
 }
@@ -36,19 +27,36 @@ function ArrowUpIcon() {
   );
 }
 
-function BackIcon() {
+function HomeIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="m15 18-6-6 6-6M9 12h12" />
+      <path d="M4 10.5 12 4l8 6.5V20h-5.5v-6h-5v6H4Z" />
     </svg>
   );
 }
 
-function CalendarIcon() {
+function ChartIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M8 3v4M16 3v4" />
+      <path d="M5 20v-7M12 20V4M19 20v-4" strokeWidth="4" strokeLinecap="butt" />
+    </svg>
+  );
+}
+
+function FoodsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M8 3v18M5 3v5a3 3 0 0 0 6 0V3M17 21V3c-2 1-3 3.5-3 6v4h3" />
+    </svg>
+  );
+}
+
+function SettingsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="6.5" />
+      <circle cx="12" cy="12" r="2" />
+      <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" strokeWidth="3.5" strokeLinecap="butt" />
     </svg>
   );
 }
@@ -73,15 +81,27 @@ type Food = {
   [key: string]: unknown;
 };
 
-const pageTitles = {
-  settings: "Settings",
-  progress: "Progress",
-  plan: "Meal plan",
-  "saved-plan": "Saved plan",
-  foods: "My foods",
-};
+// The tab each view belongs to.
+const viewTabs = {
+  home: "home",
+  chat: "home",
+  progress: "progress",
+  plan: "plan",
+  "saved-plans": "plan",
+  "saved-plan": "plan",
+  foods: "foods",
+  settings: "settings",
+} as const;
 
-type View = "home" | "chat" | keyof typeof pageTitles;
+type View = keyof typeof viewTabs;
+
+const tabs = [
+  { view: "home", label: "Home", Icon: HomeIcon },
+  { view: "progress", label: "Progress", Icon: ChartIcon },
+  { view: "plan", label: "Plan", Icon: CalendarIcon },
+  { view: "foods", label: "Foods", Icon: FoodsIcon },
+  { view: "settings", label: "Settings", Icon: SettingsIcon },
+] as const;
 
 type ChatMessage = {
   id: string;
@@ -127,7 +147,7 @@ async function readResponse(response: Response | null, fallback: string) {
 
 function viewFromUrl(): View {
   const view = new URLSearchParams(window.location.search).get("view");
-  return view && (view === "chat" || view in pageTitles) ? view as View : "home";
+  return view && Object.hasOwn(viewTabs, view) ? view as View : "home";
 }
 
 function planIdFromUrl() {
@@ -145,33 +165,19 @@ function normalizeFood(food: Food): Food {
   };
 }
 
-function PlateBar({ values, compact = false }: { values: Totals; compact?: boolean }) {
-  const proteinCalories = number(values.protein) * 4;
-  const carbsCalories = number(values.carbs) * 4;
-  const fatsCalories = number(values.fats) * 9;
-  const total = proteinCalories + carbsCalories + fatsCalories;
-  const proteinWidth = total ? (proteinCalories / total) * 100 : 0;
-  const carbsWidth = total ? (carbsCalories / total) * 100 : 0;
-  const fatsWidth = total ? (fatsCalories / total) * 100 : 0;
+// Scrolls by the message's own height, so what was above it stays in view.
+const makeRoom = (node: HTMLElement | null) => {
+  if (node) window.scrollBy(0, node.offsetHeight + 8);
+};
 
-  return (
-    <div className={`plate-bar${compact ? " plate-bar--compact" : ""}`}>
-      <div
-        className="plate-bar-track"
-        role="img"
-        aria-label={`Plate split by estimated macro calories: protein ${format(proteinWidth)}%, carbs ${format(carbsWidth)}%, fats ${format(fatsWidth)}%`}
-      >
-        <span className="plate-bar-protein" style={{ width: `${proteinWidth}%` }} />
-        <span className="plate-bar-carbs" style={{ width: `${carbsWidth}%` }} />
-        <span className="plate-bar-fats" style={{ width: `${fatsWidth}%` }} />
-      </div>
-      <div className="plate-bar-legend">
-        <span><i className="legend-protein" />Protein {format(values.protein)}g</span>
-        <span><i className="legend-carbs" />Carbs {format(values.carbs)}g</span>
-        <span><i className="legend-fats" />Fats {format(values.fats)}g</span>
-      </div>
-    </div>
-  );
+// Runs once, when the element appears.
+const focusNode = (node: HTMLElement | null) => node?.focus();
+
+// Runs once per error. In the middle of the screen, the fixed composer hides neither the error nor the button below it.
+const showError = (node: HTMLElement | null) => node?.scrollIntoView({ block: "center" });
+
+function MealError({ text }: { text: string }) {
+  return text && <p className="field-error" role="alert" ref={showError}>{text}</p>;
 }
 
 export default function Home() {
@@ -190,7 +196,10 @@ export default function Home() {
   const [analyzing, setAnalyzing] = useState(false);
   const [retryPayload, setRetryPayload] = useState<MealPayload | null>(null);
   const [analysisError, setAnalysisError] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""); // Why the meal could not be saved.
+  const [priceInvalid, setPriceInvalid] = useState("");
+  const [rowError, setRowError] = useState("");
+  const [searchError, setSearchError] = useState("");
   const [status, setStatus] = useState("");
   const [totals, setTotals] = useState<Totals>({ calories: 0, protein: 0, carbs: 0, fats: 0 });
   const [totalsLoading, setTotalsLoading] = useState(true);
@@ -198,6 +207,9 @@ export default function Home() {
   const [settingsData, setSettingsData] = useState<SettingsData | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsError, setSettingsError] = useState("");
+  // Lives here, so what was typed in Settings survives leaving the page.
+  const [settingsEdits, setSettingsEdits] = useState<Partial<SettingsForm>>({});
+  const [settingsSave, setSettingsSave] = useState({ saving: false, error: "" });
   const [weighing, setWeighing] = useState(false);
   const [progressVersion, setProgressVersion] = useState(0);
   const [todayLabel, setTodayLabel] = useState("Today");
@@ -221,15 +233,16 @@ export default function Home() {
   const passcodeDialogRef = useRef<HTMLDialogElement>(null);
   const searchIdRef = useRef(0);
   const saveLock = useRef(false);
-  // The last try to save. The same content again gets the same time, so the server knows it is a retry.
-  const lastTry = useRef({ content: "", eatenAt: "" });
+  // Made at a meal's first save try and kept until the next meal, so the server replaces an earlier try.
+  // sent is what the last failed try sent. It is empty if nothing was sent.
+  const mealTry = useRef<{ id: string; eatenAt: string; sent: string } | null>(null);
+  const sameMealDialogRef = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const photoDialogRef = useRef<HTMLDialogElement>(null);
   const photoUrlRef = useRef("");
   const messagePhotoUrlsRef = useRef<string[]>([]);
   const messageIdRef = useRef(0);
   const settingsIdRef = useRef(0);
-  const viewTitleRef = useRef<HTMLHeadingElement>(null);
   const addPanelRef = useRef<HTMLElement>(null);
   const addCloseRef = useRef<HTMLButtonElement>(null);
 
@@ -247,12 +260,6 @@ export default function Home() {
       window.removeEventListener("popstate", syncViewFromHistory);
     };
   }, []);
-
-  useEffect(() => {
-    if (!viewTitleRef.current) return;
-    window.scrollTo(0, 0);
-    viewTitleRef.current.focus();
-  }, [view]);
 
   // A body makes it a POST, unless a method is given. FormData is sent as is, anything else as JSON.
   const api = useCallback(async (path: string, fallback: string, body?: object, method = body ? "POST" : "GET") => {
@@ -321,6 +328,16 @@ export default function Home() {
     }
   };
 
+  const settingsSaving = (saving: boolean) => {
+    setStatus((current) => (current === settingsSave.error ? "" : current)); // The old error may still show as a message.
+    setSettingsSave({ saving, error: "" });
+  };
+
+  const settingsSaveFailed = (message: string) => {
+    setSettingsSave({ saving: false, error: message });
+    if (viewFromUrl() !== "settings") setStatus(message);
+  };
+
   const settingsSaved = (data: SettingsData) => {
     settingsIdRef.current += 1; // Ignore an older load that is still running.
     setSettingsData(data);
@@ -340,6 +357,8 @@ export default function Home() {
     setPasscodeDraft("");
     setPasscodeError("");
     setError("");
+    setRowError("");
+    setSearchError("");
     setProgressVersion((current) => current + 1);
     void loadToday();
     void loadSettings();
@@ -429,11 +448,13 @@ export default function Home() {
   const openView = (next: View, id = 0) => {
     if (view !== next) {
       const url = new URL(window.location.href);
-      url.searchParams.set("view", next);
+      if (next === "home") url.searchParams.delete("view");
+      else url.searchParams.set("view", next);
       if (id) url.searchParams.set("plan", String(id));
       else url.searchParams.delete("plan");
       window.history.pushState({ leanPlateView: next }, "", url);
       if (next === "settings") void loadSettings();
+      if (next === "home") window.scrollTo(0, 0);
     }
     setView(next);
     setPlanId(id);
@@ -447,6 +468,8 @@ export default function Home() {
       if (viewFromUrl() === "plan") openView("saved-plan", id);
     },
   });
+
+  const thumbQueue = useThumbs(api);
 
   const goBack = () => {
     // Only entries we pushed have this mark. A view opened by its link has nothing behind it.
@@ -500,7 +523,9 @@ export default function Home() {
 
   // Clears what belongs to one meal, so the next meal starts clean.
   const resetMeal = () => {
-    lastTry.current = { content: "", eatenAt: "" };
+    mealTry.current = null;
+    setError("");
+    setPriceInvalid("");
     setConfirmPhoto(null);
     setResultPhotoUrl("");
     setResultPhotoName("");
@@ -593,6 +618,7 @@ export default function Home() {
     if (gramsDirty) return;
     setEditIndex(index);
     setGramsDraft(String(foods[index].grams));
+    setRowError("");
   };
 
   const saveGrams = async (index: number) => {
@@ -601,17 +627,19 @@ export default function Home() {
     const grams = Number(gramsDraft);
     const invalid = gramsError(grams);
     if (invalid) {
-      setError(invalid);
+      setRowError(invalid);
       return;
     }
     setLoading(true);
-    setError("");
+    setRowError("");
     try {
       const data = await api("/foods/scale", "Could not update grams", { food: target, grams });
       setFoods((current) => current.map((food) => (food === target ? normalizeFood(data as Food) : food)));
       setEditIndex(null);
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "Could not update grams");
+      const message = errorText(cause, "Could not update grams");
+      setRowError(message);
+      if (viewFromUrl() !== "chat") setStatus(message);
     } finally {
       setLoading(false);
     }
@@ -626,6 +654,7 @@ export default function Home() {
     setAddCandidate(null);
     setAddGrams(index === null ? "100" : String(foods[index].grams));
     setAddSearchAttempted(false);
+    setSearchError("");
     setAddSearchOpen(true);
   };
 
@@ -634,7 +663,7 @@ export default function Home() {
     const searchId = ++searchIdRef.current;
     setSearching(true);
     setAddSearchAttempted(false);
-    setError("");
+    setSearchError("");
     try {
       const data = await api(`/foods/search?query=${encodeURIComponent(addQuery.trim())}`, "Could not search foods");
       if (searchId !== searchIdRef.current) return;
@@ -643,7 +672,7 @@ export default function Home() {
       setAddSearchAttempted(true);
     } catch (cause: unknown) {
       if (searchId !== searchIdRef.current) return;
-      setError(cause instanceof Error ? cause.message : "Could not search foods");
+      setSearchError(errorText(cause, "Could not search foods"));
     } finally {
       if (searchId === searchIdRef.current) setSearching(false);
     }
@@ -654,11 +683,11 @@ export default function Home() {
     const grams = Number(addGrams);
     const invalid = gramsError(grams);
     if (invalid) {
-      setError(invalid);
+      setSearchError(invalid);
       return;
     }
     setLoading(true);
-    setError("");
+    setSearchError("");
     try {
       const data = await api("/foods/scale", "Could not add food", { food: addCandidate, grams });
       if (replaceIndex === null) {
@@ -673,7 +702,9 @@ export default function Home() {
       setAddSearchOpen(false);
       setReplaceIndex(null);
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "Could not add food");
+      const message = errorText(cause, "Could not add food");
+      setSearchError(message);
+      if (!addPanelRef.current) setStatus(message); // The panel was closed while this ran.
     } finally {
       setLoading(false);
     }
@@ -696,21 +727,27 @@ export default function Home() {
     setRemovedFood(null);
   };
 
-  const confirmMeal = async () => {
+  const confirmMeal = async (answer?: "same" | "different") => {
     if (!foods.length || loading || gramsDirty || saveLock.current) return;
     const mealPrice = price.trim() ? parseAmount(price) : null;
     const invalid = mealPrice !== null && priceError(price, "Price");
     if (invalid) {
-      setError(invalid);
+      setError("");
+      setPriceInvalid(invalid);
       return;
     }
-    saveLock.current = true;
     const photoFile = confirmPhoto && [confirmPhoto.name, confirmPhoto.size, confirmPhoto.lastModified];
     const content = JSON.stringify([foods, mealSlot, mealPrice, photoFile]);
-    if (lastTry.current.content !== content) lastTry.current = { content, eatenAt: new Date().toISOString() };
+    if (!answer && mealTry.current?.sent && mealTry.current.sent !== content) {
+      sameMealDialogRef.current?.showModal();
+      return;
+    }
+    if (answer === "different") mealTry.current = null;
+    saveLock.current = true;
     setSaving(true);
     setError("");
     try {
+      mealTry.current ??= { id: newId(), eatenAt: new Date().toISOString(), sent: "" };
       let photoPath: string | null = null;
       if (confirmPhoto) {
         const photoForm = new FormData();
@@ -718,10 +755,12 @@ export default function Home() {
         const photoData = await api("/photos", "Could not upload photo", photoForm);
         photoPath = photoData.photo_path;
       }
-      await api("/meals", "No reply, so the meal may be saved already. Save again before you change anything", {
+      mealTry.current.sent = content;
+      await api("/meals", "No reply from the server. Save again. It is safe: no duplicate is made", {
+        request_id: mealTry.current.id,
         name: foods.map((food) => food.name).join(", "),
         meal_slot: mealSlot,
-        eaten_at: lastTry.current.eatenAt,
+        eaten_at: mealTry.current.eatenAt,
         photo_path: photoPath,
         price: mealPrice,
         items: foods,
@@ -757,25 +796,21 @@ export default function Home() {
   );
   const mealView = view === "home" || view === "chat";
   const goals = settingsError ? null : settingsData?.daily;
+  const planWorking = plan.working === "make" || plan.working === "remake";
+  const addRatio = gramsError(Number(addGrams)) ? 0 : Number(addGrams) / 100;
   const caloriePercent = goals ? (number(totals.calories) / goals.calories) * 100 : 0;
   return (
     <main className={`app-shell${mealView ? "" : " app-shell--page"}`}>
-      {view === "home" ? (
+      {view === "home" && (
         <header className="totals">
           <div className="totals-heading">
-            <div>
-              <span className="totals-brand">LeanPlate</span>
-              <time className="totals-date" dateTime={todayDateTime}>{todayLabel}</time>
-            </div>
-            <nav aria-label="More pages">
-              <button type="button" onClick={() => openView("progress")}>Progress</button>
-              <button type="button" onClick={() => openView("settings")}>Settings</button>
-            </nav>
+            <span className="totals-brand">LeanPlate</span>
+            <time className="totals-date" dateTime={todayDateTime}>{todayLabel}</time>
           </div>
           <section aria-label="Today's nutrition summary" className="totals-summary">
             <article className="calorie-summary" aria-busy={totalsLoading}>
               <div className="calorie-summary-heading">
-                <span>TODAY&apos;S CALORIES</span>
+                <span>Today&apos;s calories</span>
                 <strong>{totalsLoading ? "Loading" : totalsError ? "Unavailable" : goals ? `${Math.round(caloriePercent)}% of goal` : ""}</strong>
               </div>
               <div className="calorie-summary-values">
@@ -813,23 +848,29 @@ export default function Home() {
               </article>
             </div>
           </section>
-          <button className="plan-link" type="button" onClick={() => openView("plan")}>
-            <CalendarIcon />
-            <strong>Meal plan</strong>
-            <span>{plan.working === "make" || plan.working === "remake" ? "Making your plan..." : plan.draft ? "Not saved yet" : "Plan your week"}</span>
-          </button>
+          {(foods.length > 0 || analyzing) && (
+            <button className="resume" type="button" onClick={() => openView("chat")}>
+              <strong>{analyzing ? "Checking your plate..." : "Your meal is not saved yet"}</strong>
+              <span>Open</span>
+            </button>
+          )}
+          {(plan.draft || planWorking) && (
+            <button className="resume" type="button" onClick={() => openView("plan")}>
+              <strong>{planWorking ? "Making your plan..." : "Your plan is not saved yet"}</strong>
+              <span>Open</span>
+            </button>
+          )}
         </header>
-      ) : (
-        <header className="chat-header">
-          <button type="button" onClick={goBack} aria-label="Back">
-            <BackIcon />
-          </button>
-          {view === "chat" ? <span>Meal chat</span> : <h1 ref={viewTitleRef} tabIndex={-1}>{pageTitles[view]}</h1>}
+      )}
+      {view === "chat" && (
+        <header className="page-header page-header--sub">
+          <BackButton label="Back" onClick={goBack} />
+          <h1>{foods.length > 0 && !analyzing ? "Meal result" : "Meal chat"}</h1>
         </header>
       )}
 
       {view === "settings" && (
-        <SettingsView api={api} data={settingsData} loading={settingsLoading} weighing={weighing} error={settingsError} onRetry={() => void loadSettings()} onSaved={settingsSaved} />
+        <SettingsView api={api} data={settingsData} loading={settingsLoading} weighing={weighing} error={settingsError} edits={settingsEdits} setEdits={setSettingsEdits} saving={settingsSave.saving} saveError={settingsSave.error} onSaving={settingsSaving} onSaveFailed={settingsSaveFailed} onRetry={() => void loadSettings()} onSaved={settingsSaved} />
       )}
       {view === "progress" && (
         <ProgressView
@@ -847,14 +888,22 @@ export default function Home() {
         <PlanView
           api={api}
           plan={plan}
-          reloadKey={progressVersion}
           data={settingsData}
           loading={settingsLoading}
           error={settingsError}
           onReloadSettings={() => void loadSettings()}
           onOpenSettings={() => openView("settings")}
-          onOpenFoods={() => openView("foods")}
-          onOpenPlan={(id) => openView("saved-plan", id)}
+          onOpenSaved={() => openView("saved-plans")}
+        />
+      )}
+      {view === "saved-plans" && (
+        <SavedPlansView
+          api={api}
+          reloadKey={progressVersion}
+          onStatus={setStatus}
+          onOpen={(id) => openView("saved-plan", id)}
+          onNew={() => openView("plan")}
+          onBack={goBack}
         />
       )}
       {view === "saved-plan" && (
@@ -863,17 +912,14 @@ export default function Home() {
           api={api}
           id={planId}
           reloadKey={progressVersion}
-          onDeleted={() => {
-            setStatus("Plan deleted.");
-            if (viewFromUrl() === "saved-plan") goBack();
-          }}
+          onBack={goBack}
         />
       )}
-      {view === "foods" && <FoodsView api={api} reloadKey={progressVersion} onStatus={setStatus} />}
+      {view === "foods" && <FoodsView api={api} reloadKey={progressVersion} thumbQueue={thumbQueue} onStatus={setStatus} />}
       {view === "home" && (
         <section className="welcome">
           <div className="welcome-copy">
-            <h1>Start a chat</h1>
+            <h1>Log your next Filipino meal</h1>
             <p>Snap your plate or type what you ate to break down calories and macros.</p>
           </div>
           <div className="empty-actions">
@@ -886,14 +932,17 @@ export default function Home() {
               <span>Search food</span>
             </button>
           </div>
-          <p className="empty-input-help">or type it below</p>
         </section>
       )}
       {view === "chat" && (
         <section className="chat">
-          {messages.map((message) => (
+          {messages.map((message) => {
+            // The result shows this photo large, so it is not shown twice.
+            const photoBelow = Boolean(message.photoUrl) && message.photoUrl === resultPhotoUrl && foods.length > 0 && !analyzing;
+            if (photoBelow && !message.text) return null;
+            return (
             <article className="message" key={message.id}>
-              {message.photoUrl && (
+              {message.photoUrl && !photoBelow && (
                 <Image
                   className="message-photo"
                   src={message.photoUrl}
@@ -905,7 +954,8 @@ export default function Home() {
               )}
               {message.text && <span>{message.text}</span>}
             </article>
-          ))}
+            );
+          })}
           {analyzing && (
             <div className="meal-loading" role="status" aria-label="Meal analysis in progress">
               <span>Checking your plate...</span>
@@ -928,19 +978,9 @@ export default function Home() {
 
           {foods.length > 0 && !analyzing && (
             <>
-              <div className="meal-result-heading">
-            <h1>Meal result</h1>
-            <span>Review and edit before saving</span>
-              </div>
-
-              {resultPhotoUrl ? (
+              {resultPhotoUrl && (
                 <div className="meal-photo">
                   <Image src={resultPhotoUrl} alt={`Uploaded meal photo: ${resultPhotoName}`} width={520} height={192} unoptimized />
-                </div>
-              ) : (
-                <div className="meal-photo-label">
-                  <ImageIcon />
-                  <span>No photo attached</span>
                 </div>
               )}
 
@@ -953,19 +993,15 @@ export default function Home() {
                   <small>kcal</small>
                 </div>
               </div>
-              <PlateBar values={mealTotals} compact />
+              <Macros values={mealTotals} className="macros--tiles" />
             </div>
             {foods.map((food, index) => (
               <article className="food-row" key={`${food.name}-${index}`}>
                 <div className="food-heading">
                   <strong>{food.name}</strong>
-                  <span>{formatCalories(food.calories)} <small>kcal</small></span>
+                  <span className="kcal"><b>{formatCalories(food.calories)}</b> kcal</span>
                 </div>
-                <dl className="food-numbers">
-                  <div><dt>Protein</dt><dd>{format(food.protein)}g</dd></div>
-                  <div><dt>Carbs</dt><dd>{format(food.carbs)}g</dd></div>
-                  <div><dt>Fats</dt><dd>{format(food.fats)}g</dd></div>
-                </dl>
+                <Macros values={food} />
                 <div className="food-actions">
                   <label className="grams-control">
                     <input
@@ -986,15 +1022,16 @@ export default function Home() {
                     <span>g</span>
                   </label>
                   {editIndex === index && (
-                    <button type="button" className="change-grams" onClick={() => saveGrams(index)} disabled={busy}>Change grams</button>
+                    <button type="button" className="pill change-grams" onClick={() => saveGrams(index)} disabled={busy}>Change grams</button>
                   )}
-                  <button type="button" className="swap" onClick={() => openSearch(index)} disabled={busy}>
+                  <button type="button" className="pill swap" onClick={() => openSearch(index)} disabled={busy}>
                     <SwapIcon /> Swap
                   </button>
-                  <button type="button" className="remove" onClick={() => removeFood(index)} disabled={busy}>
+                  <button type="button" className="pill remove" onClick={() => removeFood(index)} disabled={busy}>
                     <CloseIcon /> Remove
                   </button>
                 </div>
+                {editIndex === index && <MealError text={rowError} />}
               </article>
             ))}
             <button className="add-food-button" type="button" onClick={() => openSearch(null)} disabled={busy}>
@@ -1002,7 +1039,8 @@ export default function Home() {
             </button>
           </div>
 
-          <div className="confirm-card">
+          <div className="meal-confirm">
+            <div className="field">
             <span className="confirm-label">Meal slot</span>
             <div className="meal-slot-group" role="group" aria-label="Meal slot">
               {mealSlots.map((slot) => (
@@ -1017,14 +1055,16 @@ export default function Home() {
                 </button>
               ))}
             </div>
-            <label className="price-field">
-              <span>Price (optional)</span>
+            </div>
+            <label className="field">
+              <span className="confirm-label">Price (optional)</span>
               <span className="price-input">
                 <span>₱</span>
-                <input type="text" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} aria-label="Price in pesos" placeholder="0" />
+                <input type="text" inputMode="decimal" value={price} onChange={(event) => { setPrice(event.target.value); setPriceInvalid(""); }} aria-label="Price in pesos" placeholder="0" />
               </span>
             </label>
-            <button className="save" type="button" onClick={confirmMeal} disabled={busy || gramsDirty}>
+            <MealError text={priceInvalid || error} />
+            <button className="save" type="button" onClick={() => void confirmMeal()} disabled={busy || gramsDirty}>
               {saving ? "Saving..." : "Save meal"}
             </button>
           </div>
@@ -1041,78 +1081,74 @@ export default function Home() {
           aria-modal="true"
           aria-labelledby="add-food-title"
         >
-          <div className="add-food-heading">
-            <h2 id="add-food-title">Search food</h2>
-            <button
+          <div className="page-header page-header--sub">
+            <BackButton
               ref={addCloseRef}
-              type="button"
+              label="Close search"
               onClick={() => {
                 setAddSearchOpen(false);
                 setReplaceIndex(null);
               }}
-            >
-              <CloseIcon />
-              <span className="sr-only">Close search</span>
-            </button>
-          </div>
-          <div className="add-food-search">
-            <input
-              value={addQuery}
-              onChange={(event) => setAddQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  runAddSearch();
-                }
-              }}
-              placeholder="Search foods"
-              aria-label="Search foods"
             />
-            <button type="button" onClick={runAddSearch}>{searching ? "Searching..." : "Search"}</button>
+            <h2 id="add-food-title">Search food</h2>
           </div>
-          <div className="add-food-results">
-            {addResults.map((result, index) => (
-              <button
-                type="button"
-                className={addCandidate?.name === result.name ? "selected" : ""}
-                key={`${result.name}-${index}`}
-                onClick={() => setAddCandidate(result)}
-              >
-                <strong>{result.name}</strong>
-                <span>{format(result.calories)} cal per 100g</span>
-              </button>
-            ))}
-            {addSearchAttempted && !searching && addResults.length === 0 && (
-              <p className="search-empty" role="status">No matching foods. Try a shorter name or another spelling.</p>
-            )}
-          </div>
+          <SearchBox value={addQuery} placeholder="Search adobo, sinigang, kanin..." searching={searching} onChange={setAddQuery} onSearch={() => void runAddSearch()} />
+          {!addCandidate && <MealError text={searchError} />}
           {addCandidate && (
-          <div className="add-food-selected">
-            <div className="add-food-selected-heading">
-              <strong>{addCandidate.name}</strong>
-              <span>{format(addCandidate.calories)} cal per 100g</span>
+          <div className="food-selected">
+            <div className="food-heading">
+              <div>
+                <span className="selected-label">Selected</span>
+                <h3 key={addResults.indexOf(addCandidate)} tabIndex={-1} ref={focusNode}>{addCandidate.name}</h3>
+              </div>
+              <span className="kcal"><b>{formatCalories(addCandidate.calories * addRatio)}</b> kcal</span>
             </div>
-            <dl className="add-food-selected-macros">
-              <div><dt>Protein</dt><dd>{format(addCandidate.protein)}g</dd></div>
-              <div><dt>Carbs</dt><dd>{format(addCandidate.carbs)}g</dd></div>
-              <div><dt>Fats</dt><dd>{format(addCandidate.fats)}g</dd></div>
-            </dl>
+            <Macros
+              className="macros--tiles"
+              values={{ calories: 0, protein: addCandidate.protein * addRatio, carbs: addCandidate.carbs * addRatio, fats: addCandidate.fats * addRatio }}
+            />
             <div className="add-food-grams">
-              <label>
-                Grams
-                <input type="number" min="1" value={addGrams} onChange={(event) => setAddGrams(event.target.value)} />
+              <label className="grams-control">
+                <input type="number" min="1" value={addGrams} onChange={(event) => setAddGrams(event.target.value)} aria-label="Grams" />
+                <span>grams</span>
               </label>
-              <button type="button" onClick={addFood} disabled={loading}>
-                {replaceIndex === null ? "Add to meal" : "Replace food"}
+              <button className="save" type="button" onClick={addFood} disabled={loading}>
+                {replaceIndex === null ? "Add food" : "Replace food"}
               </button>
             </div>
+            <MealError text={searchError} />
           </div>
+          )}
+          {addResults.length > 0 && (
+            <div className="food-results">
+              <span className="confirm-label">Results (per 100g)</span>
+              {addResults.map((result, index) => (
+                <FoodResult
+                  key={`${result.name}-${index}`}
+                  food={result}
+                  selected={addCandidate === result}
+                  onClick={() => {
+                    setAddCandidate(result);
+                    setSearchError("");
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          {addSearchAttempted && !searching && addResults.length === 0 && (
+            <p className="view-note" role="status">No matching foods. Try a shorter name or another spelling.</p>
           )}
         </section>
       )}
 
-      {mealView && error && <div className="error" role="alert">{error}</div>}
-      {status && <div className="status" role="status">{status}</div>}
+      {view === "home" && error && foods.length > 0 && <div className="error" role="alert">{error}</div>}
+      {mealView ? status && <div className="status" role="status">{status}</div> : (
+        <div className="page-messages">
+          {error && foods.length > 0 && <div className="status" role="alert" ref={makeRoom}>Meal not saved. {error}</div>}
+          {/* Settings already shows its own save error. */}
+          {status && !(view === "settings" && status === settingsSave.error) && <div className="status" role="status">{status}</div>}
+        </div>
+      )}
       {mealView && removedFood && !analyzing && (
         <div className="undo-remove" role="status">
           <span>{removedFood.food.name} removed</span>
@@ -1150,6 +1186,16 @@ export default function Home() {
           </div>
         </form>
       )}
+      <nav className="tab-bar" aria-label="Main">
+        <div>
+          {tabs.map(({ view: tab, label, Icon }) => (
+            <button type="button" key={tab} aria-current={viewTabs[view] === tab ? "page" : undefined} onClick={() => openView(tab)}>
+              <Icon />
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
       <input ref={fileInput} className="hidden-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={choosePhoto} />
       <dialog
         ref={photoDialogRef}
@@ -1164,6 +1210,15 @@ export default function Home() {
           <h2 id="photo-title">Add meal photo</h2>
           <button type="button" onClick={() => openPhoto(true)}><CameraIcon />Take photo</button>
           <button className="secondary" type="button" onClick={() => openPhoto(false)}><ImageIcon />Choose photo</button>
+          <button className="secondary" type="submit">Cancel</button>
+        </form>
+      </dialog>
+      <dialog ref={sameMealDialogRef} className="passcode-dialog" aria-labelledby="same-meal-title" aria-describedby="same-meal-text">
+        <form method="dialog">
+          <h2 id="same-meal-title">Is this the same meal?</h2>
+          <p className="view-note" id="same-meal-text">You changed the meal after the last try, and that try may be saved already. The same meal replaces it. A different meal is saved as well.</p>
+          <button type="submit" onClick={() => void confirmMeal("same")}>Same meal, with changes</button>
+          <button className="secondary" type="submit" onClick={() => void confirmMeal("different")}>A different meal</button>
           <button className="secondary" type="submit">Cancel</button>
         </form>
       </dialog>

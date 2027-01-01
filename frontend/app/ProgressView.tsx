@@ -1,13 +1,11 @@
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import {
-  Api, GoalsNotice, Settings, SettingsData, Totals, format, formatCalories, fromKg, number, parseInput, toKg, weightError,
+  Api, GoalsNotice, PageHeader, Settings, SettingsData, Totals, format, formatCalories, fromKg, macros, number, parseInput, slotName, toKg, weightError,
 } from "./shared";
 
 type Day = Totals & { date: string; spent: number };
 type Weight = { weight_kg: number; logged_at: string };
 type Result = { key: string; error?: string; days: Day[]; weights: Weight[] };
-
-const macros = ["protein", "carbs", "fats"] as const;
 
 function manila(value: string | Date, options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" }) {
   return new Intl.DateTimeFormat("en-US", { ...options, timeZone: "Asia/Manila" }).format(new Date(value));
@@ -17,37 +15,14 @@ function manila(value: string | Date, options: Intl.DateTimeFormatOptions = { mo
 const dayTime = (date: string, time = "12:00:00") => `${date}T${time}+08:00`;
 
 function peso(value: number) {
-  return value.toLocaleString("en-US", { style: "currency", currency: "PHP" });
+  return value.toLocaleString("en-US", { style: "currency", currency: "PHP" }).replace(".00", "");
 }
 
-// About three gridlines on round numbers.
-function niceStep(range: number) {
-  const size = 10 ** Math.floor(Math.log10(range / 3));
-  return size * [1, 2, 5, 10].find((step) => step * size >= range / 3)!;
-}
-
-function Plot({ label, low, high, step, tick, days, children }: {
-  label: string;
-  low: number;
-  high: number;
-  step: number;
-  tick: (value: number) => string;
-  days: Day[];
-  children: ReactNode;
-}) {
-  const ticks = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, i) => low + i * step);
+function Plot({ label, days, children }: { label: string; days: Day[]; children: ReactNode }) {
   const dates = days.length <= 7 ? days : [days[0], days[Math.floor(days.length / 2)], days[days.length - 1]];
   return (
     <div className="plot" role="img" aria-label={label}>
-      <div className="plot-ticks">
-        {ticks.map((value) => (
-          <span key={value} style={{ bottom: `${((value - low) / (high - low)) * 100}%` }}>{tick(value)}</span>
-        ))}
-      </div>
-      <div className="plot-area">
-        {ticks.map((value) => <i className="plot-grid" key={value} style={{ bottom: `${((value - low) / (high - low)) * 100}%` }} />)}
-        {children}
-      </div>
+      <div className="plot-area">{children}</div>
       <div className={`plot-dates${days.length <= 7 ? " plot-dates--each" : ""}`}>
         {dates.map(({ date }) => <span key={date}>{manila(dayTime(date), days.length <= 7 ? { weekday: "short" } : undefined)}</span>)}
       </div>
@@ -67,37 +42,35 @@ function NumbersTable({ title, column, rows }: { title: string; column: string; 
   );
 }
 
-function DayBars({ days, field, name, target, show, tick = show }: {
+function DayBars({ days, field, name, target, show }: {
   days: Day[];
   field: "calories" | "spent";
   name: string;
   target?: number;
   show: (value: number) => string;
-  tick?: (value: number) => string;
 }) {
   const top = days.reduce((best, day) => (day[field] > best[field] ? day : best));
-  const max = Math.max(top[field], target ?? 0, 1);
-  const step = niceStep(max);
-  const high = Math.ceil(max / step) * step;
+  const high = Math.max(top[field], target ?? 0, 1);
+  const over = target ? days.filter((day) => day[field] > target).length : 0;
+  // Calories: grey is over the target. Money: yellow is the highest day.
+  const color = (day: Day) => (target ? (day[field] > target ? "plot-over" : "") : field === "spent" && day !== top ? "plot-plain" : "");
   return (
     <>
       <Plot
-        label={`${name} per day, last ${days.length} days. Highest: ${show(top[field])} on ${manila(dayTime(top.date))}.${target ? ` Target: ${show(target)}.` : ""} All numbers are in the table below.`}
-        low={0}
-        high={high}
-        step={step}
-        tick={tick}
+        label={`${name} per day, last ${days.length} days. Highest: ${show(top[field])} on ${manila(dayTime(top.date))}.${target ? ` Target: ${show(target)}. Days over target: ${over}.` : ""} All numbers are in the table below.`}
         days={days}
       >
-        <div className="plot-bars">
+        <div className={`plot-bars${days.length > 7 ? " plot-bars--many" : ""}`}>
           {days.map((day) => (
             <span key={day.date} title={`${manila(dayTime(day.date))}: ${show(day[field])}`}>
-              <i style={{ height: `${(day[field] / high) * 100}%` }} />
+              <i className={color(day)} style={{ height: `${(day[field] / high) * 100}%` }} />
             </span>
           ))}
         </div>
-        {target ? <i className="plot-target" style={{ bottom: `${(target / high) * 100}%` }} /> : null}
+        {target ? <span className="plot-target" style={{ bottom: `${(target / high) * 100}%` }}><span>{formatCalories(target)}</span></span> : null}
       </Plot>
+      {over > 0 && <p className="view-note">Grey bars are days over your target.</p>}
+      {field === "spent" && <p className="view-note">Highest: {show(top.spent)} on {manila(dayTime(top.date))}.</p>}
       <NumbersTable title={`${name} by day`} column={name} rows={days.map((day) => [manila(dayTime(day.date)), show(day[field])])} />
     </>
   );
@@ -110,13 +83,9 @@ function WeightTrend({ weights, days, unit }: { weights: Weight[]; days: Day[]; 
   const end = Math.max(Date.parse(dayTime(days[days.length - 1].date, "23:59:59")), ...times);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const step = niceStep(Math.max(max - min, 1));
-  let low = Math.floor(min / step) * step;
-  let high = Math.ceil(max / step) * step;
-  if (low === high) {
-    low -= step;
-    high += step;
-  }
+  // A flat line sits in the middle.
+  const low = min === max ? min - 1 : min;
+  const high = min === max ? max + 1 : max;
   const points = values.map((value, i) => ({
     x: ((times[i] - start) / (end - start)) * 100,
     y: ((value - low) / (high - low)) * 100,
@@ -130,16 +99,14 @@ function WeightTrend({ weights, days, unit }: { weights: Weight[]; days: Day[]; 
     : change ? `${change > 0 ? "Up" : "Down"} ${format(Math.abs(change))} ${unit} ${since}` : `No change ${since}`;
   return (
     <>
-      <p className="figure"><strong>{format(last)}</strong> {unit}</p>
       <p className="view-note">{summary}</p>
       <Plot
         label={`Weight trend. Latest: ${format(last)} ${unit} on ${manila(weights[weights.length - 1].logged_at)}. ${summary}. All numbers are in the table below.`}
-        low={low}
-        high={high}
-        step={step}
-        tick={format}
         days={days}
       >
+        {[...new Set([max, min])].map((value) => (
+          <span className="plot-grid" key={value} style={{ bottom: `${((value - low) / (high - low)) * 100}%` }}><span>{format(value)}</span></span>
+        ))}
         <svg className="plot-line" viewBox="0 0 100 100" preserveAspectRatio="none">
           <polyline points={points.map(({ x, y }) => `${x},${100 - y}`).join(" ")} />
         </svg>
@@ -182,12 +149,13 @@ function WeightForm({ unit, onLog }: { unit: Settings["weight_unit"]; onLog: (we
   };
 
   return (
-    <form className="field" onSubmit={log} noValidate>
+    <form className="field" id="weight-form" onSubmit={log} noValidate>
       <label className="confirm-label" htmlFor="weight-today">Today&apos;s weight ({unit})</label>
       <div className="weight-form">
         <div className="price-input">
           <input
             id="weight-today"
+            autoFocus
             type="text"
             inputMode="decimal"
             autoComplete="off"
@@ -223,6 +191,7 @@ export default function ProgressView({ api, reloadKey, data, loading, error, onL
 }) {
   const [range, setRange] = useState<7 | 30>(7);
   const [attempt, setAttempt] = useState(0);
+  const [weightOpen, setWeightOpen] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const key = `${range}-${attempt}-${reloadKey}`;
   const refreshing = result?.key !== key;
@@ -246,82 +215,105 @@ export default function ProgressView({ api, reloadKey, data, loading, error, onL
   const unit = data?.settings?.weight_unit ?? "kg";
   const days = result?.days ?? [];
   const logged = days.filter((day) => day.calories || day.protein || day.carbs || day.fats || day.spent);
+  const average = (key: keyof Totals) => Math.round(logged.reduce((sum, day) => sum + day[key], 0) / logged.length);
+  const loaded = result && !result.error;
+  const weights = loaded ? result.weights.map((entry) => fromKg(number(entry.weight_kg), unit)) : [];
+  const weightChange = Number(format(weights[weights.length - 1] - weights[0]));
   const spent = days.reduce((sum, day) => sum + day.spent, 0);
 
   return (
     <div className="view">
-      <div className="range" role="group" aria-label="Days to show">
-        {([7, 30] as const).map((days) => (
-          <button type="button" key={days} aria-pressed={range === days} onClick={() => setRange(days)}>{days} days</button>
-        ))}
-      </div>
+      <PageHeader title="Progress">
+        <div className="range" role="group" aria-label="Days to show">
+          {([7, 30] as const).map((days) => (
+            <button type="button" key={days} aria-pressed={range === days} onClick={() => setRange(days)}>{days} days</button>
+          ))}
+        </div>
+      </PageHeader>
       <GoalsNotice data={data} error={error} loading={loading} onRetry={onReloadSettings} onOpenSettings={onOpenSettings} />
-
-      {/* The unit comes from settings, so wait for it before taking a weight. */}
-      {(data || error) && (
-        <section className="confirm-card">
-          <h2>Weight</h2>
-          <WeightForm
-            key={unit}
-            unit={unit}
-            onLog={async (weight_kg) => {
-              await onLogWeight(weight_kg);
-              setAttempt((current) => current + 1);
-            }}
-          />
-          {result && !result.error && (result.weights.length
-            ? <WeightTrend weights={result.weights} days={days} unit={unit} />
-            : <p className="view-note">No weigh-ins in the last {days.length} days.</p>)}
-        </section>
-      )}
-
-      {refreshing && <p className={result && !result.error ? "sr-only" : "view-note"} role="status">Loading progress...</p>}
+      {refreshing && <p className={loaded ? "sr-only" : "view-note"} role="status">Loading progress...</p>}
       {result?.error && !refreshing && (
         <div className="analysis-error" role="alert">
           <span>{result.error}</span>
           <button type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button>
         </div>
       )}
-      {result && !result.error && (
-        <div className="view" aria-busy={refreshing} style={{ opacity: refreshing ? 0.6 : 1 }}>
+
+      <div className="view" aria-busy={refreshing} style={{ opacity: loaded && refreshing ? 0.6 : 1 }}>
+        {loaded && (
           <section className="confirm-card">
-            <h2>Calories per day</h2>
+            <div>
+              <h2 className="confirm-label">Calories per day</h2>
+              {logged.length > 0 && <p className="figure"><strong>{formatCalories(average("calories"))}</strong> avg{goals && ` / ${formatCalories(goals.calories)} target`}</p>}
+            </div>
             {logged.length ? (
-              <>
-                {goals && <p className="view-note"><i className="target-key" />Target {formatCalories(goals.calories)} kcal</p>}
-                <DayBars days={days} field="calories" name="Calories" target={goals?.calories} show={(value) => `${formatCalories(value)} kcal`} tick={formatCalories} />
-              </>
+              <DayBars days={days} field="calories" name="Calories" target={goals?.calories} show={(value) => `${formatCalories(value)} kcal`} />
             ) : <p className="view-note">No meals logged in the last {days.length} days.</p>}
           </section>
+        )}
 
-          {logged.length > 0 && (
-            <section className="view-section">
-              <h2>Daily average</h2>
-              <p className="view-note">{logged.length} of {days.length} days logged. Only logged days count.</p>
-              <div className="macro-summary">
-                {macros.map((macro) => (
-                  <article key={macro}>
-                    <span>{macro[0].toUpperCase() + macro.slice(1)}</span>
-                    <strong>{Math.round(logged.reduce((sum, day) => sum + day[macro], 0) / logged.length)}<small>g</small></strong>
-                    {goals && <span>/ {format(goals[macro])}g</span>}
-                  </article>
-                ))}
-              </div>
-            </section>
-          )}
-
+        {loaded && logged.length > 0 && (
           <section className="confirm-card">
-            <h2>Money spent</h2>
+            <h2 className="confirm-label">{goals ? "Macros vs daily target" : "Macros per day"}</h2>
+            {macros.map((macro) => (
+              <div className="macro-bar" key={macro}>
+                <div className="total-row">
+                  <strong>{slotName(macro)}</strong>
+                  <span>{formatCalories(average(macro))}g{goals && ` / ${formatCalories(goals[macro])}g`}</span>
+                </div>
+                {goals && <div className="bar" aria-hidden="true"><i className={`bar-${macro}`} style={{ width: `${goals[macro] ? Math.min(100, (average(macro) / goals[macro]) * 100) : 0}%` }} /></div>}
+              </div>
+            ))}
+            <p className="view-note">Averages count only logged days: {logged.length} of {days.length}.</p>
+          </section>
+        )}
+
+        {/* The unit comes from settings, so wait for it before taking a weight. */}
+        {(data || error) && (
+          <section className="confirm-card">
+            <div className="card-heading">
+              <div>
+                <h2 className="confirm-label">Weight trend</h2>
+                {weights.length > 0 && (
+                  <p className="figure">
+                    <strong>{format(weights[weights.length - 1])}</strong> {unit}
+                    {weightChange !== 0 && <span className="accent"> ({weightChange > 0 ? "+" : "-"}{format(Math.abs(weightChange))} {unit})</span>}
+                  </p>
+                )}
+              </div>
+              <button className="save save--small" type="button" aria-expanded={weightOpen} aria-controls="weight-form" onClick={() => setWeightOpen(!weightOpen)}>{weightOpen ? "Close" : "Add weight"}</button>
+            </div>
+            {weightOpen && (
+              <WeightForm
+                key={unit}
+                unit={unit}
+                onLog={async (weight_kg) => {
+                  await onLogWeight(weight_kg);
+                  setAttempt((current) => current + 1);
+                }}
+              />
+            )}
+            {loaded && (result.weights.length
+              ? <WeightTrend weights={result.weights} days={days} unit={unit} />
+              : <p className="view-note">No weigh-ins in the last {days.length} days.</p>)}
+          </section>
+        )}
+
+        {loaded && (
+          <section className="confirm-card">
+            <div>
+              <h2 className="confirm-label">Money spent</h2>
+              {spent > 0 && <p className="figure figure--accent"><strong>{peso(spent)}</strong> last {days.length} days</p>}
+            </div>
             {spent > 0 ? (
               <>
-                <p className="figure"><strong>{peso(spent)}</strong> total</p>
-                <p className="view-note">{peso(spent / days.length)} per day on average, over {days.length} days</p>
-                <DayBars days={days} field="spent" name="Spending" show={peso} tick={(value) => `₱${formatCalories(value)}`} />
+                <p className="view-note">{peso(spent / days.length)} per day on average</p>
+                <DayBars days={days} field="spent" name="Spending" show={peso} />
               </>
             ) : <p className="view-note">No prices logged in the last {days.length} days.</p>}
           </section>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

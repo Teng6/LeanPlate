@@ -17,29 +17,29 @@ colors:
   danger: "#ff5449"
 typography:
   display:
-    fontFamily: "Archivo, Arial, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "40px"
     fontWeight: 800
     lineHeight: "44px"
     letterSpacing: "-1.2px"
   headline:
-    fontFamily: "Archivo, Arial, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "24px"
     fontWeight: 700
     lineHeight: "28px"
     letterSpacing: "-0.4px"
   title:
-    fontFamily: "Commissioner, Arial, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "16px"
     fontWeight: 600
     lineHeight: "22px"
   body:
-    fontFamily: "Commissioner, Arial, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: "20px"
   label:
-    fontFamily: "Commissioner, Arial, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "12px"
     fontWeight: 600
     lineHeight: "16px"
@@ -84,13 +84,12 @@ components:
 
 LeanPlate uses a restrained, phone-first dark interface where bright yellow-green accent color directs attention to the next useful action. The visual system favors dense but clear information, strong numeric hierarchy, and a quiet container language that keeps meal data trustworthy.
 
-The incumbent design is operational rather than decorative. Home leads with today's real nutrition totals and a clear “Start a chat” entry point; chat focuses on the submitted meal and editable analysis result. Cards organize real analysis results, while the fixed chat composer stays available without covering the conversation. The system avoids soft decorative shadows, decorative imagery outside the user's uploaded meal photo, and repeated ornamental cards.
+The incumbent design is operational rather than decorative. Home leads with today's real nutrition totals and a clear “Log your next Filipino meal” entry point; chat focuses on the submitted meal and editable analysis result. Cards organize real analysis results, while the fixed chat composer stays available without covering the conversation. The system avoids soft decorative shadows, decorative imagery outside the user's uploaded meal photo, and repeated ornamental cards.
 
 **Key Characteristics:**
 - Dark graphite surfaces with near-white text.
 - Bright yellow-green reserved for primary actions and data emphasis.
-- Archivo for large numeric and heading hierarchy.
-- Commissioner for readable body and label text.
+- Inter for everything, with big bold numbers.
 - Compact 4/8/12/16/24/32px spacing rhythm.
 
 ## Colors
@@ -119,34 +118,50 @@ The palette is dark, neutral, and high-contrast, with one energetic accent for a
 
 ## Typography
 
-Archivo supplies the display and heading voice. Commissioner supplies body copy and labels and remains highly readable at small sizes.
+Inter is the only font. Size and weight make the order clear.
 
 ### Hierarchy
-- **Display** (Archivo, 40px, 800, 44px line-height, -1.2px tracking): Large calorie totals.
-- **Headline** (Archivo, 24px, 700, 28px line-height, -0.4px tracking): Section and page headings.
-- **Title** (Commissioner, 16px, 600, 22px line-height): Food names and important labels.
-- **Body** (Commissioner, 14px, 400, 20px line-height): Supporting text and controls.
-- **Label** (Commissioner, 12px, 600, 16px line-height): Metadata, units, and secondary labels.
+- **Display** (40px, 800, 44px line-height, -1.2px tracking): Large calorie totals.
+- **Headline** (24px, 700, 28px line-height, -0.4px tracking): Section and page headings.
+- **Title** (16px, 600, 22px line-height): Food names and important labels.
+- **Body** (14px, 400, 20px line-height): Supporting text and controls.
+- **Label** (12px, 600, 16px line-height): Metadata, units, and secondary labels.
 
 Numbers in totals and macro values use tabular numerals.
 
 ## Layout
 
-The app centers the experience in a single column capped at 560px on desktop. The existing phone layout uses 20px page padding, with 12px side padding at widths below 381px. Home orders content as today's analytics, “Start a chat,” Upload meal photo (on phones it asks: take or choose a photo) and Search food actions, then the composer. Chat replaces analytics with a back-arrow header and the user's submitted message, followed by loading, error, or meal-result content.
+One column, at most 560px wide, with 20px page padding (12px below 381px). Spacing follows 4/8/12/16/24/32px steps, with 24px between cards. The whole page scrolls. There are no inner scroll areas.
 
-The whole page scrolls; chat has no nested scroll container. Bottom space is reserved so the fixed composer does not cover content. It is raised at least 24px plus the device safe-area inset and remains capped at 560px. Settings and Progress are two more views, opened by labelled Progress and Settings buttons in the Home header. They share the back-arrow header with the page title, hide the composer and stack cards with 16px gaps.
+**Tab bar.** Every view has a fixed bar at the bottom: Home, Progress, Plan, Foods, Settings. The current tab is Signal Yellow. Chat counts as Home. Saved plans and a saved plan count as Plan. Pages keep space at the bottom, so the bar and the composer never cover the end.
 
-A selected image previews at 56x56px above the text field; a compact X at the preview's top-right removes it.
+**Headers.** A tab page has its title on the left and one action on the right. Pages below a tab (chat, saved plans, a saved plan) also have a back arrow. Opening a page moves the focus to its title. Chat and Home do not move it. Changes in Settings that are not saved stay until the app is reloaded. Every view works with the browser or phone Back button.
 
-Sending immediately opens chat while the text/photo message appears. Analysis uses a pulsing meal-card skeleton with “Checking your plate...”. Failure shows an accessible error and Try again; retry reuses the same text and photo without duplicating the message. Native History API state keeps Home, Chat, Settings and Progress navigable with both the back arrow and browser/phone Back while retaining the mounted component and payload. Save meal keeps the existing photo upload, meal save, and today's totals requests; after a successful save, totals refresh and the app returns home.
+**Home** shows today's calories and macros, then “Log your next Filipino meal” with Upload meal photo (on phones it asks: take or choose a photo) and Search food, then the composer. A meal or plan that is not saved yet shows as a row with “Open”.
 
-Spacing follows 4/8/12/16/24/32px steps. Chat components use 16px gaps, while the meal card uses 24px between major result sections.
+**Chat** shows the sent message, then loading, an error, or the meal result. The title is “Meal result” once there is one. The result shows the photo, the meal card, the meal slot, the price and Save meal. Sending opens chat at once, with a pulsing skeleton and “Checking your plate...”. Try again sends the same text and photo without a second message. After a failed save the user can save again without making a duplicate. If the meal changed since that try, a dialog asks if it is the same meal (replaces the try) or a different meal (saved as well).
+
+**Search food** is a full-screen panel: search box, the selected food with its grams and Add food, then the results per 100 g. The selected numbers follow the typed grams.
+
+**Progress** has a 7 or 30 days switch and four cards: calories per day, macros against the target, weight trend with Add weight, and money spent.
+
+**Plan** shows the form (budget, meal slots, variety) or, if there is one, the draft. The form needs saved goals. The draft shows day buttons, meal slot pills, one meal at a time, the totals, then Reshuffle, Remake and Save plan. New plan opens the form and keeps the draft until a new one is made. The draft is kept while the user visits other views, but not after a reload. Days are named Monday to Sunday. Day 1 is Monday.
+
+**Saved plans** has one card per plan: date, price of budget, variety, meal slots, Open and Delete.
+
+**A saved plan** opens on its shopping list. A link at the top right switches between Shopping list and Meal plan. Ticks are kept on this phone only.
+
+**Foods** has one card per food, with Like and Dislike, Edit and Delete. Add food is in the header.
+
+**Settings** has one card for the profile, two cards for the daily and weekly targets, then Save settings.
+
+A selected image previews at 56x56px above the text field. A small X at its top right removes it.
 
 ## Elevation & Depth
 
 LeanPlate uses flat surfaces with tonal layering rather than ambient shadows. The page background is Obsidian, containers use Graphite or Graphite High, and borders separate information.
 
-The fixed composer uses a compact structural shadow to distinguish it from the page.
+Status messages, the undo bar and errors on Home sit above the page with a border and no shadow. On the other tabs, messages have their own room at the end of the page, just above the tab bar, and taps go through them. The fixed composer uses a compact structural shadow to distinguish it from the page.
 
 **Shadow Vocabulary**
 - `0 20px 25px rgb(0 0 0 / 35%)`: Fixed bottom composer only.
@@ -161,35 +176,59 @@ Borders are thin and quiet, primarily using Outline Variant; stronger Outline is
 
 ### Meal Card
 
-The meal card is a Graphite container with a 24px radius and 16px padding. It presents the meal total, a macro split, and food rows in one continuous card.
+A Graphite container with a 24px radius and 16px padding: the meal total in Signal Yellow, three macro tiles (Graphite Low), then one row per food, and Add food.
 
 ### Food Row
 
-Food rows are separated by Outline Variant dividers. Each row shows the food name, calories, protein, carbohydrates, fats, grams control, and compact swap/remove actions.
+Rows are separated by Outline Variant dividers. Each shows name, calories, the three macros, a grams control, and Swap and Remove pills. Change grams appears when the grams are tapped.
 
-### Primary Button
+### Macros
 
-Primary actions use Signal Yellow, Signal Ink text, a fully rounded shape, and a minimum 48px height. The default and active states preserve strong contrast.
+Always protein, carbs, fats, in three equal columns with the gram value and the name. The label is “Carbs”, so it fits at 320px.
 
-### Chips
+### Buttons
 
-Meal-slot chips use Graphite High, Slate Muted text, thin borders, and 44px minimum tap height. Selected chips use Signal Yellow with Signal Ink text.
+Primary actions are full-width Signal Yellow pills with Signal Ink text, 50px high. Secondary buttons are Graphite High. Header links are Signal Yellow text.
+
+### Pills
+
+Small rounded buttons for Lock, Swap, Remove and the meal slots of a plan. They look 32px high, with a 44px tap area. A pill that is on is Signal Yellow. A locked food cannot be swapped.
+
+### Meal Slots
+
+Six rounded chips, 44px high. A meal has one slot or none. The plan form takes more than one.
 
 ### Inputs
 
-Inputs use Graphite surfaces, Soft White text, 16px input text, thin borders, and 44px minimum height. Focus uses a visible 3px Signal Yellow ring.
+Graphite or Graphite High boxes, 12px radius, 16px text, at least 44px high. Focus is a 3px Signal Yellow ring.
 
 ### Choices
 
-Settings choices (sex, units, activity, goal) are native radio buttons drawn as 12px-radius Graphite High boxes, 44px minimum height. The selected box is Signal Yellow with Signal Ink text. Field errors sit under their field in Danger.
+Settings choices, variety and “Do you like it?” are native radio buttons drawn as 12px-radius boxes, each with a short hint. The selected box is Signal Yellow with Signal Ink text. Height and weight have a small unit button (cm, kg) that changes the unit. Field errors sit under their fields in Danger.
+
+### Food Form and Swap Panel
+
+Full-screen panels with a close button. The food form has name, price per kg, “Do you like it?” and the four optional numbers per 100 g. The swap panel has a food search and the user's own foods that have numbers. Disliked foods are hidden. It asks for a price per kg if there is none, and swaps the food everywhere it is not locked.
+
+### Like and Dislike
+
+Two round buttons, saved at once. Like is Signal Yellow when on, Dislike is Soft White. Tapping the one that is on clears it. The last tap wins. If saving fails, the button goes back and the card says why.
+
+### Shopping List
+
+One row per food with a round checkbox, grams and price. A ticked row is Slate Muted with a line through the name. A card below shows the total cost.
+
+### Errors
+
+Errors are Danger text in the page, next to the button or field they belong to: above Save meal, in the food row, in the food card, or in the open panel. A new error in the meal chat or its search panel scrolls into view, so the composer does not hide it. Load, analysis and plan errors use Soft White or Slate Muted text with a Try again button. Away from chat, a failed meal save shows in a box above the composer or the tab bar.
 
 ### Charts
 
-Charts are plain HTML and SVG with one series each: Signal Yellow marks, Outline Variant gridlines, Slate Muted 12px labels, and a dashed Soft White line for the target. Each chart has a spoken summary and a table with every number.
+Charts are plain HTML and SVG. Calories: yellow bars and a dashed target line, with grey bars for days over the target. Money: white bars, with the highest day in yellow. Weight: a yellow line between its lowest and highest value. The text says what each color means. Each chart has a spoken summary and a table with every number.
 
 ### Fixed Chat Composer
 
-The composer uses Graphite High, a 16px radius, a thin Outline border, and a circular Signal Yellow send action. It remains fixed at the bottom and is kept clear of chat content.
+Graphite High with a 24px radius, a thin Outline border and a round Signal Yellow send button. It sits 12px above the tab bar, on Home and in chat only.
 
 ## Do's and Don'ts
 
@@ -203,6 +242,6 @@ The composer uses Graphite High, a 16px radius, a thin Outline border, and a cir
 ### Don't:
 - **Don't** use icon words or emoji where inline SVG icons are appropriate.
 - **Don't** add fake meal data or invent macro values.
-- **Don't** place the chat composer at the viewport edge.
+- **Don't** let the tab bar or composer cover content.
 - **Don't** use repeated soft-shadow cards or all-caps labels above headings.
 - **Don't** change existing API calls or backend contracts.

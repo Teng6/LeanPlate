@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 MealSlot = Literal["breakfast", "lunch", "dinner", "snack", "pre_workout", "post_workout"]
 
@@ -47,6 +48,7 @@ class Meal(BaseModel):
     photo_path: str | None = None
     price: float | None = Field(None, ge=0, le=100000, allow_inf_nan=False)
     items: list[Food] = Field(min_length=1)
+    request_id: UUID | None = None  # saving again with the same id replaces the first try
 
 
 class PlanItem(Food):
@@ -86,6 +88,7 @@ class Targets(BaseModel):
 class MealPlan(PlanInputs):
     items: list[PlanItem] = Field(min_length=1, max_length=1000)
     targets: Targets
+    request_id: UUID | None = None  # saving again with the same id replaces the first try
 
 
 def check_locks(locks, items):

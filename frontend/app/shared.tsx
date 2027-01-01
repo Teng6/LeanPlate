@@ -1,4 +1,4 @@
-import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode, RefObject, useEffect, useRef, useState } from "react";
 
 export type Totals = {
   calories: number;
@@ -112,7 +112,7 @@ export function GoalsNotice({ data, error, loading, onRetry, onOpenSettings }: {
 export const mealSlots = ["breakfast", "lunch", "dinner", "snack", "pre_workout", "post_workout"];
 
 export function slotName(slot: string) {
-  return slot.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return slot[0].toUpperCase() + slot.slice(1).replace("_", "-");
 }
 
 export function peso(value: number) {
@@ -121,6 +121,11 @@ export function peso(value: number) {
 
 export function errorText(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
+}
+
+// A random UUID without dashes. crypto.randomUUID is missing on plain http, like a phone on the same Wi-Fi.
+export function newId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 // Numbers are per 100 g. The four are empty together.
@@ -148,6 +153,109 @@ export function CloseIcon() {
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="m6 6 12 12M18 6 6 18" />
     </svg>
+  );
+}
+
+export function SearchIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="m15.5 15.5 5 5" />
+    </svg>
+  );
+}
+
+export function CalendarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4" y="5" width="16" height="15" rx="2" />
+      <path d="M4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01" />
+    </svg>
+  );
+}
+
+function BackIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20 12H4M11 5l-7 7 7 7" />
+    </svg>
+  );
+}
+
+export function BackButton({ label, onClick, ref }: { label: string; onClick: () => void; ref?: RefObject<HTMLButtonElement | null> }) {
+  return <button className="back-button" type="button" ref={ref} onClick={onClick} aria-label={label}><BackIcon /></button>;
+}
+
+// A page starts at its top with the focus on its title. The children go on the right.
+export function PageHeader({ title, onBack, children }: { title: string; onBack?: () => void; children?: ReactNode }) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    titleRef.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <header className={onBack ? "page-header page-header--sub" : "page-header"}>
+      {onBack && <BackButton label="Back" onClick={onBack} />}
+      <h1 id="page-title" ref={titleRef} tabIndex={-1}>{title}</h1>
+      {children}
+    </header>
+  );
+}
+
+export const macros = ["protein", "carbs", "fats"] as const;
+
+// Spans, so it can also sit inside a button.
+export function Macros({ values, targets, show = format, className = "" }: {
+  values: Totals;
+  targets?: Totals;
+  show?: (value: number) => string;
+  className?: string;
+}) {
+  return (
+    <span className={`macros ${className}`}>
+      {macros.map((macro) => (
+        <span key={macro}>
+          <b>{show(values[macro])}{targets && ` / ${show(targets[macro])}`}g</b> <span>{slotName(macro)}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function SearchBox({ value, placeholder, searching, onChange, onSearch }: {
+  value: string;
+  placeholder: string;
+  searching: boolean;
+  onChange: (value: string) => void;
+  onSearch: () => void;
+}) {
+  return (
+    <form
+      className="search-box"
+      role="search"
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        onSearch();
+      }}
+    >
+      <SearchIcon />
+      <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} aria-label="Search foods" autoComplete="off" enterKeyHint="search" />
+      <button type="submit">{searching ? "Searching..." : "Search"}</button>
+    </form>
+  );
+}
+
+// One search result. The numbers are per 100 g.
+export function FoodResult({ food, note, selected, onClick }: { food: Totals & { name: string }; note?: string; selected?: boolean; onClick: () => void }) {
+  return (
+    <button className="food-result" type="button" aria-pressed={selected} onClick={onClick}>
+      <span className="food-heading">
+        <strong>{food.name}</strong>
+        <span className="kcal"><b>{formatCalories(food.calories)}</b> kcal</span>
+      </span>
+      {note && <span className="food-price">{note}</span>}
+      <Macros values={food} />
+    </button>
   );
 }
 

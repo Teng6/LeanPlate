@@ -1,7 +1,7 @@
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import {
-  Api, ConfirmDialog, LoadNote, NumberField, Panel, SavedFood, ThreeChoices, errorText, format, nutritionError, parseAmount, peso, priceError, slotName, useLoad,
-  useModal,
+  Api, ConfirmDialog, LoadNote, Macros, NumberField, PageHeader, Panel, SavedFood, ThreeChoices, Totals, errorText, formatCalories, nutritionError, parseAmount,
+  peso, priceError, useLoad, useModal,
 } from "./shared";
 
 const nutrients = [
@@ -79,7 +79,7 @@ function FoodForm({ api, food, onSaved, onClose }: { api: Api; food: SavedFood |
   );
 
   return (
-    <Panel dialogRef={dialogRef} title={food ? "Change food" : "Add a food"} busy={saving} onClose={onClose}>
+    <Panel dialogRef={dialogRef} title={food ? "Edit food" : "Add food"} busy={saving} onClose={onClose}>
       <form className="view" onSubmit={save} noValidate>
         <div className="field">
           <label className="confirm-label" htmlFor="food-name">Name</label>
@@ -119,47 +119,150 @@ function FoodForm({ api, food, onSaved, onClose }: { api: Api; food: SavedFood |
   );
 }
 
-export default function FoodsView({ api, reloadKey, onStatus }: { api: Api; reloadKey: number; onStatus: (text: string) => void }) {
-  const { data, ...load } = useLoad<{ foods: SavedFood[] }>(api, "/foods", "Could not load your foods", reloadKey);
+function ThumbIcon({ down = false }: { down?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" style={down ? { rotate: "180deg" } : undefined}>
+      <path d="M8 11v9H4v-9ZM8 11l4-8a2.5 2.5 0 0 1 2.5 2.5V9H19a2 2 0 0 1 2 2.3l-1.2 7a2 2 0 0 1-2 1.7H8" />
+    </svg>
+  );
+}
+
+function EditIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 20v-4L16 4l4 4L8 20ZM13.5 6.5l4 4" />
+    </svg>
+  );
+}
+
+function DeleteIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h16M9 7V4h6v3M6 7v13h12V7M10 11v5M14 11v5" />
+    </svg>
+  );
+}
+
+const thumbs = [{ value: "liked", verb: "Like" }, { value: "disliked", verb: "Dislike" }] as const;
+
+// Lives in page.tsx, so taps that wait for their turn are still known after leaving Foods and coming back.
+export function useThumbs(api: Api) {
+  // What a thumb was last set to, by food id. It shows while it saves (no base), and after that until base is loaded anew.
+  const [taps, setTaps] = useState(new Map<number, { preference: SavedFood["preference"]; base?: SavedFood }>());
+  const [thumbError, setThumbError] = useState<{ id: number; message: string } | null>(null);
+  const [version, setVersion] = useState(0);
+  const wanted = useRef(new Map<number, SavedFood["preference"]>());
+  const listRef = useRef<{ foods: SavedFood[] } | undefined>(undefined); // The list on screen, if Foods is open.
+
+  // One request at a time for each food. A tap while it saves is sent next, so the last tap wins.
+  const setPreference = async (food: SavedFood, shown: SavedFood["preference"], preference: SavedFood["preference"]) => {
+    const { id, name, calories, protein, carbs, fats, price_per_kg } = food;
+    const saving = wanted.current.has(id);
+    wanted.current.set(id, preference);
+    setTaps((current) => new Map(current).set(id, { preference }));
+    setThumbError((current) => (current?.id === id ? null : current));
+    if (saving) return;
+    let onServer = shown;
+    let sent;
+    do {
+      sent = wanted.current.get(id)!;
+      try {
+        await api(`/foods/${id}`, "Could not save. Try again", { name, calories, protein, carbs, fats, price_per_kg, preference: sent }, "PUT");
+        onServer = sent;
+      } catch (cause: unknown) {
+        if (wanted.current.get(id) === sent) setThumbError({ id, message: errorText(cause, "Could not save. Try again") });
+      }
+    } while (wanted.current.get(id) !== sent);
+    wanted.current.delete(id);
+    const base = listRef.current?.foods.find((other) => other.id === id);
+    setTaps((current) => {
+      const next = new Map(current);
+      if (base) next.set(id, { preference: onServer, base });
+      else next.delete(id);
+      return next;
+    });
+    setVersion((current) => current + 1); // Loads the list again. Also after an error: a lost reply may have been saved.
+  };
+
+  return { taps, thumbError, version, listRef, setPreference };
+}
+
+export default function FoodsView({ api, reloadKey, thumbQueue, onStatus }: {
+  api: Api;
+  reloadKey: number;
+  thumbQueue: ReturnType<typeof useThumbs>;
+  onStatus: (text: string) => void;
+}) {
+  const { data, ...load } = useLoad<{ foods: SavedFood[] }>(api, "/foods", "Could not load your foods", reloadKey + thumbQueue.version);
   const [editing, setEditing] = useState<SavedFood | "new" | null>(null);
   const [deleting, setDeleting] = useState<SavedFood | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  const { taps, thumbError, listRef, setPreference } = thumbQueue;
+  useEffect(() => {
+    listRef.current = data;
+    return () => {
+      listRef.current = undefined;
+    };
+  }, [data, listRef]);
+
+  // Foods changed in the form, with the list that is old since then. Their rows wait for a new list, or a tap would send the old values back.
+  const [edited, setEdited] = useState(new Map<number, typeof data>());
 
   return (
     <div className="view">
-      <p className="view-note">Meal plans use your prices and numbers first. Disliked foods are never used.</p>
-      <button className="save" type="button" ref={addRef} onClick={() => setEditing("new")}>Add a food</button>
+      <PageHeader title="Foods">
+        <button className="save save--small" type="button" ref={addRef} onClick={() => setEditing("new")}>Add food</button>
+      </PageHeader>
       <LoadNote {...load} loading={load.loading && !data} text="Loading your foods..." />
       {data?.foods.length === 0 && <p className="view-note">No foods yet. Add the foods you buy, with their price.</p>}
       {data && data.foods.length > 0 && (
-        <ul className="meal-card food-list">
-          {data.foods.map((food) => (
-            <li className="food-row" key={food.id}>
-              <div className="food-heading">
-                <strong>{food.name}</strong>
-                {food.preference && <span className="food-preference">{slotName(food.preference)}</span>}
-              </div>
-              <p className="view-note">
-                {food.price_per_kg === null ? "No price" : `${peso(food.price_per_kg)} per kg`}
-                {" · "}
-                {food.calories === null
-                  ? "No nutrition numbers"
-                  : `Per 100 g: ${format(food.calories)} kcal, protein ${format(food.protein)}g, carbs ${format(food.carbs)}g, fats ${format(food.fats)}g`}
-              </p>
-              <div className="food-actions">
-                <button type="button" onClick={() => setEditing(food)} aria-label={`Change ${food.name}`}>Change</button>
-                <button type="button" className="remove" onClick={() => setDeleting(food)} aria-label={`Delete ${food.name}`}>Delete</button>
-              </div>
-            </li>
-          ))}
+        <ul className="food-list">
+          {data.foods.map((saved) => {
+            const tap = taps.get(saved.id);
+            const saving = Boolean(tap && !tap.base);
+            const outdated = edited.has(saved.id) && edited.get(saved.id) === data;
+            const food = tap && (saving || tap.base === saved) ? { ...saved, preference: tap.preference } : saved;
+            return (
+              <li className="food-card" key={food.id}>
+                <div className="food-heading">
+                  <div>
+                    <h2>{food.name}</h2>
+                    {food.price_per_kg === null ? <span className="confirm-label">No price</span> : <span className="food-price">{peso(food.price_per_kg)} / kg</span>}
+                  </div>
+                  {food.calories !== null && <span className="kcal"><b>{formatCalories(food.calories)}</b> kcal</span>}
+                </div>
+                {food.calories === null ? <p className="view-note">No nutrition numbers</p> : <Macros values={food as Totals} />}
+                <div className="food-tools">
+                  {thumbs.map(({ value, verb }) => (
+                    <button
+                      className={`thumb thumb--${value}`}
+                      type="button"
+                      key={value}
+                      aria-label={`${verb} ${food.name}`}
+                      aria-pressed={food.preference === value}
+                      aria-disabled={outdated}
+                      onClick={() => !outdated && void setPreference(saved, food.preference, food.preference === value ? null : value)}
+                    >
+                      <ThumbIcon down={value === "disliked"} />
+                    </button>
+                  ))}
+                  <button type="button" onClick={() => !saving && !outdated && setEditing(food)} aria-disabled={saving || outdated} aria-label={`Edit ${food.name}`}><EditIcon /> Edit</button>
+                  <button type="button" onClick={() => !saving && !outdated && setDeleting(food)} aria-disabled={saving || outdated} aria-label={`Delete ${food.name}`}><DeleteIcon /> Delete</button>
+                </div>
+                {thumbError?.id === food.id && <p className="field-error" role="alert">{thumbError.message}</p>}
+              </li>
+            );
+          })}
         </ul>
       )}
+      <p className="view-note">Numbers are per 100 g. Meal plans use your prices and numbers first. Disliked foods are never used.</p>
       {editing && (
         <FoodForm
           api={api}
           food={editing === "new" ? null : editing}
           onSaved={(name) => {
             onStatus(`${name} saved.`);
+            if (editing !== "new") setEdited((current) => new Map(current).set(editing.id, listRef.current));
             load.reload();
           }}
           onClose={() => setEditing(null)}

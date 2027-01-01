@@ -12,6 +12,12 @@ load_dotenv()
 db = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
 
 
+def count_try(address, digest, wrong, max_tries, seconds):
+    """False if the address has too many wrong tries. Otherwise a wrong try is saved."""
+    params = {"p_address": address, "p_digest": digest, "p_wrong": wrong, "p_max": max_tries, "p_seconds": seconds}
+    return db.rpc("count_try", params).execute().data
+
+
 def first_day(days):
     today = datetime.now(PH_TIME).replace(hour=0, minute=0, second=0, microsecond=0)
     return (today - timedelta(days=days - 1)).isoformat()
@@ -128,7 +134,7 @@ def insert_plan(plan):
 def select_plans():
     return (
         db.table("meal_plans")
-        .select("id, created_at, weekly_budget, plan_items(price)")
+        .select("id, created_at, weekly_budget, meal_slots, variety, plan_items(price)")
         .order("created_at", desc=True)
         .execute()
         .data

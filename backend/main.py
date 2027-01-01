@@ -1,9 +1,7 @@
 from contextlib import contextmanager
-import hashlib
+import hmac
 import os
 import secrets
-import threading
-import time
 from ipaddress import IPv6Address, ip_address
 from typing import Annotated, Literal
 
@@ -29,16 +27,13 @@ from features.meal_planning import (
 )
 from features.progress import add_weight, get_history, get_weights
 from features.settings import get_settings, save_settings
+from helpers.data_access import count_try
 from redact import redact
 from schema import Food, GenerateRequest, Meal, MealPlan, SavedFood, Settings, SwapRequest
 
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 MAX_WRONG_TRIES = 20
 WRONG_TRY_SECONDS = 15 * 60
-
-# shortcut: lost on restart and counted per server process, use the database if there are more
-wrong_tries = {}  # {visitor address: {digest of a wrong passcode: time}}
-wrong_tries_lock = threading.Lock()
 
 # query values are text, so change them to int first
 Days = Annotated[Literal[7, 30], BeforeValidator(int)]
@@ -55,21 +50,6 @@ def group_address(address):
     return str(ip.ipv4_mapped or IPv6Address(int(ip) >> 64 << 64))
 
 
-def count_try(address, passcode, wrong):
-    """Refuse an address with too many wrong tries. Otherwise remember a wrong one.
-    The app sends a passcode with several requests, so the same wrong one counts once."""
-    now = time.monotonic()
-    with wrong_tries_lock:
-        for key, tries in list(wrong_tries.items()):
-            wrong_tries[key] = {digest: t for digest, t in tries.items() if now - t < WRONG_TRY_SECONDS}
-            if not wrong_tries[key]:
-                del wrong_tries[key]
-        if len(wrong_tries.get(address, {})) >= MAX_WRONG_TRIES:
-            raise HTTPException(429, "Too many wrong passcode tries. Wait 15 minutes and try again")
-        if wrong:
-            wrong_tries.setdefault(address, {}).setdefault(hashlib.sha256(passcode.encode()).digest(), now)
-
-
 def check_passcode(request: Request, x_passcode: str = Header("")):
     passcode = os.getenv("DEMO_PASSCODE")
     if not passcode:
@@ -78,7 +58,12 @@ def check_passcode(request: Request, x_passcode: str = Header("")):
     if x_passcode:  # the app sends an empty one before the user types it
         # Cloudflare is in front of Render and always sets this header. X-Forwarded-For can be faked
         address = request.headers.get("CF-Connecting-IP") or request.client.host
-        count_try(group_address(address), x_passcode, wrong)
+        # keyed, so a leaked table cannot be used to guess near-miss passcodes
+        digest = hmac.new(os.environ["SUPABASE_SECRET_KEY"].encode(), x_passcode.encode(), "sha256").hexdigest()
+        with clear_error(503, "Could not check the passcode. Try again"):
+            allowed = count_try(group_address(address), digest, wrong, MAX_WRONG_TRIES, WRONG_TRY_SECONDS)
+        if not allowed:
+            raise HTTPException(429, "Too many wrong passcode tries. Wait 15 minutes and try again")
     if wrong:
         raise HTTPException(401, "Wrong passcode")
 
@@ -136,21 +121,22 @@ class ScaleRequest(BaseModel):
 
 
 @app.get("/foods/search")
-def foods_search(query: str):
+def foods_search(query: str, hide_disliked: bool = False):
     with clear_error(502, "Food search failed"):
-        return {"foods": search_food(query)}
+        return {"foods": search_food(query, hide_disliked)}
 
 
 @app.post("/foods/scale")
 def foods_scale(data: ScaleRequest):
-    with clear_error(400, "These grams do not work for this food"):
+    too_much = "With these grams this food goes over 10,000 kcal or 10,000 g of a nutrient. Use fewer grams"
+    with clear_error(400, too_much):
         return scale_food(data.food, data.grams)
 
 
 @app.get("/foods")
-def foods():
+def foods(hide_disliked: bool = False):
     with clear_error(502, "Could not load your foods"):
-        return {"foods": list_foods()}
+        return {"foods": list_foods(hide_disliked)}
 
 
 @app.post("/foods")

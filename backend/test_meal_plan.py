@@ -2,18 +2,16 @@
 import io
 import json
 import os
-import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
 
 # setUpModule blocks the network in this file too
-from test_backend import DUMMY_ENV, main, setUpModule
+from test_backend import DUMMY_ENV, REQUEST_ID, main, setUpModule
 
 from fastapi.testclient import TestClient
 
-from features import meal_planning
+from features import meal_logging, meal_planning
 from helpers import data_access, web_client
 
 EGG = {
@@ -87,6 +85,9 @@ class ApiTest(unittest.TestCase):
         env = patch.dict(os.environ, DUMMY_ENV)
         env.start()
         self.addCleanup(env.stop)
+        fake = patch.object(main, "count_try", return_value=True)
+        fake.start()
+        self.addCleanup(fake.stop)
         self.client = TestClient(main.app, headers={"X-Passcode": "test-pass"})
 
     def check(self, response, status, body):
@@ -162,7 +163,33 @@ class FoodsTest(ApiTest):
     def test_search_still_works(self):
         with patch.object(main, "search_food", return_value=[]) as search_food:
             self.check(self.client.get("/foods/search?query=egg"), 200, {"foods": []})
-        search_food.assert_called_once_with("egg")
+        search_food.assert_called_once_with("egg", False)
+
+    def test_hide_disliked(self):
+        db = FakeFoods(self)
+        for name, preference in (("Chicken", "disliked"), ("Chicken thigh", "liked"), ("Tofu", None)):
+            db.insert_food({**NAME_ONLY, "name": name, "preference": preference})
+        found = [
+            {"name": name, "calories": 1, "protein": 1, "carbs": 1, "fats": 1}
+            for name in ("Chickens, raw", "Chickpeas, raw")
+        ]
+
+        def names(path):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            return [food["name"] for food in response.json()["foods"]]
+
+        self.assertEqual(names("/foods"), ["Chicken", "Chicken thigh", "Tofu"])
+        self.assertEqual(names("/foods?hide_disliked=true"), ["Tofu"])
+        with (
+            patch.object(meal_logging, "search_usda", return_value=found),
+            patch.object(meal_logging, "select_foods", side_effect=db.select_foods) as select_foods,
+        ):
+            self.assertEqual(names("/foods/search?query=chick"), ["Chickens, raw", "Chickpeas, raw"])
+            select_foods.assert_not_called()
+            self.assertEqual(names("/foods/search?query=chick&hide_disliked=true"), ["Chickpeas, raw"])
+        for path in ("/foods?hide_disliked=x", "/foods/search?query=chick&hide_disliked=x"):
+            self.assertEqual(self.client.get(path).status_code, 422)
 
     def test_database_calls(self):
         row = {"id": 1, **EGG}
@@ -198,73 +225,21 @@ class PlansTest(ApiTest):
             patch.object(meal_planning, "get_settings", return_value={"daily": {**DAILY, "calories": 1500}}),
             patch.object(data_access, "db") as db,
         ):
-            db.table.return_value.select.return_value.order.return_value.execute.return_value.data = []
             db.rpc.return_value.execute.return_value.data = 7
-            self.check(self.client.post("/meal-plans", json=PLAN), 200, {"plan_id": 7})
-        db.rpc.assert_called_once_with("save_plan", {"p_plan": PLAN_ROW, "p_items": ITEMS})
+            for request_id in (REQUEST_ID, None):  # an older app sends no id
+                body = {**PLAN, "request_id": request_id} if request_id else PLAN
+                self.check(self.client.post("/meal-plans", json=body), 200, {"plan_id": 7})
+                row = {**PLAN_ROW, "request_id": request_id}
+                db.rpc.assert_called_with("save_plan", {"p_plan": row, "p_items": ITEMS})
+        self.assertEqual(db.rpc.call_count, 2)
         # 2200.0 would not fit a whole number column
         self.assertIs(type(db.rpc.call_args.args[1]["p_plan"]["daily_calories"]), int)
-
-    def fake_plans(self):
-        """Stands in for the plan tables, newest plan first."""
-        plans = []
-
-        def insert_plan(plan):
-            numbers = ("grams", "calories", "protein", "carbs", "fats", "price")
-            items = [{**item, **{key: round(item[key]) for key in numbers}} for item in reversed(plan["items"])]
-            row = {key: value for key, value in plan.items() if key != "items"}
-            plans.insert(0, {"id": len(plans) + 1, **row, "plan_items": items})
-            return plans[0]["id"]
-
-        for name, function in (
-            ("insert_plan", insert_plan),
-            ("select_plans", lambda: [{"id": plan["id"]} for plan in plans]),
-            ("select_plan", lambda plan_id: next((plan for plan in plans if plan["id"] == plan_id), None)),
-        ):
-            fake = patch.object(meal_planning, name, function)
-            fake.start()
-            self.addCleanup(fake.stop)
-        return plans
-
-    def test_save_again(self):
-        plans = self.fake_plans()
-        # the same food twice in a meal, and grams that the database rounds
-        plan = {**PLAN, "items": [*ITEMS, {**RICE, "grams": 200}, {**CHICKEN, "day": 3, "grams": 99.6}]}
-        for _ in range(2):
-            self.check(self.client.post("/meal-plans", json=plan), 200, {"plan_id": 1})
-        self.assertEqual(len(plans), 1)
-
-        first, *rest = plan["items"]
-        for i, change in enumerate((
-            {"budget": 1600}, {"slots": ["lunch"]}, {"items": rest}, {"variety": "high"},
-            *({"targets": {**DAILY, key: DAILY[key] + 1}} for key in DAILY),
-            *({"items": [{**first, **new}, *rest]} for new in (
-                {"day": 5}, {"meal_slot": "snack"}, {"dish": "x"}, {"name": "x"}, {"grams": 85},
-                *({key: first[key] + 1} for key in ("price", "calories", "protein", "carbs", "fats")),
-            )),
-        )):
-            with self.subTest(str(change)[:100]):
-                self.check(self.client.post("/meal-plans", json={**plan, **change}), 200, {"plan_id": i + 2})
-        # only the newest plan counts
-        self.check(self.client.post("/meal-plans", json=plan), 200, {"plan_id": 20})
-
-    def test_save_again_while_the_first_save_runs(self):
-        plans = self.fake_plans()
-        insert_plan = meal_planning.insert_plan
-
-        def slow_insert(plan):
-            time.sleep(0.2)
-            return insert_plan(plan)
-
-        with patch.object(meal_planning, "insert_plan", slow_insert), ThreadPoolExecutor(3) as pool:
-            replies = list(pool.map(lambda _: self.client.post("/meal-plans", json=PLAN).json(), range(3)))
-        self.assertEqual((replies, len(plans)), ([{"plan_id": 1}] * 3, 1))
 
     def test_bad_plans(self):
         plans = [{**PLAN, **change} for change in (
             {"budget": 0}, {"budget": float("inf")}, {"budget": None}, {"budget": 100001},
             {"slots": []}, {"slots": ["lunch", "lunch"]}, {"slots": ["brunch"]},
-            {"variety": "x"}, {"items": []}, {"items": [RICE] * 1001},
+            {"variety": "x"}, {"request_id": "nope"}, {"items": []}, {"items": [RICE] * 1001},
             *({"targets": targets} for targets in BAD_TARGETS),
         )]
         plans.append({key: value for key, value in PLAN.items() if key != "targets"})
@@ -287,17 +262,23 @@ class PlansTest(ApiTest):
     def test_list(self):
         rows = [
             {"id": 2, "created_at": "2026-12-31T01:00:00+00:00", "weekly_budget": 1500,
-             "plan_items": [{"price": 4.1}, {"price": 30.2}]},
-            {"id": 1, "created_at": "2026-12-30T01:00:00+00:00", "weekly_budget": 900, "plan_items": []},
+             "meal_slots": ["lunch"], "variety": "low", "plan_items": [{"price": 4.1}, {"price": 30.2}]},
+            {"id": 1, "created_at": "2026-12-30T01:00:00+00:00", "weekly_budget": 900,
+             "meal_slots": ["dinner"], "variety": "high", "plan_items": []},
         ]
         with patch.object(data_access, "db") as db:
             order = db.table.return_value.select.return_value.order
             order.return_value.execute.return_value.data = rows
             self.check(self.client.get("/meal-plans"), 200, {"plans": [
-                {"id": 2, "created_at": "2026-12-31T01:00:00+00:00", "weekly_budget": 1500, "price": 34.3},
-                {"id": 1, "created_at": "2026-12-30T01:00:00+00:00", "weekly_budget": 900, "price": 0},
+                {"id": 2, "created_at": "2026-12-31T01:00:00+00:00", "weekly_budget": 1500,
+                 "meal_slots": ["lunch"], "variety": "low", "price": 34.3},
+                {"id": 1, "created_at": "2026-12-30T01:00:00+00:00", "weekly_budget": 900,
+                 "meal_slots": ["dinner"], "variety": "high", "price": 0},
             ]})
         db.table.assert_called_once_with("meal_plans")
+        db.table.return_value.select.assert_called_once_with(
+            "id, created_at, weekly_budget, meal_slots, variety, plan_items(price)"
+        )
         order.assert_called_once_with("created_at", desc=True)
 
     def test_open(self):
@@ -499,6 +480,8 @@ class GenerateTest(ApiTest):
         for disliked, name, refused in (
             ("egg", "Egg", True), ("egg", "Salted eggs", True), ("Eggs", "egg", True), ("tomato", "Tomatoes", True),
             ("pork belly", "Pork, belly", True), ("egg", "Eggplant", False), ("pork belly", "Pork loin", False),
+            ("anchovy", "Anchovies", True), ("Berries", "berry", True), ("turkey", "Turkeys", True),
+            ("cookies", "Cookie", True), ("berry", "Bell pepper", False),
             ("??", "Egg", False),
         ):
             with self.subTest(f"{disliked}, {name}"):
@@ -577,16 +560,18 @@ class GenerateTest(ApiTest):
                 self.assertEqual(self.post().status_code, 200)
 
     def test_is_cooked(self):
-        for cooked, name, calories, protein, carbs, search in (
+        for cooked, name, calories, protein, carbs, search, *fats in (
             (True, "Rice", 130, 2.7, 28, "rice white"),
             (True, "Rice (white)", 130, 2.7, 28, "white, long-grain"),
             (True, "Sinandomeng", 130, 2.7, 28, "rice white long-grain raw"),
             (True, "Garlic rice", 168, 3, 30, "rice"),
             (True, "Malagkit", 97, 2, 21, "rice glutinous"),
             (True, "Rice", 80, 2, 15, "rice"),
-            (True, "Rice noodles", 108, 1.8, 24, "rice noodles"),
-            (True, "Chicken breast", 165, 31, 0, "chicken breast"),
-            (True, "Chicken thigh", 179, 24.8, 0, "chicken thigh raw"),
+            (True, "Rice", 180, 7, 66, "rice"),
+            (True, "Sinangag", 299, 5, 45, "rice fried", 12),
+            (True, "Java rice", 220, 4, 34, "rice", 8),
+            (True, "Chicken breast", 165, 31, 0, "chicken breast", 3.6),
+            (True, "Chicken thigh", 179, 24.8, 0, "chicken thigh raw", 8),
             (True, "Pork loin", 200, 27, 0, "pork loin cooked"),
             (True, "Kanin", 130, 2.7, 28, "white long-grain"),
             (True, "Bigas", 130, 2.7, 28, "white long-grain"),
@@ -601,7 +586,9 @@ class GenerateTest(ApiTest):
             (False, "Manok", 120, 22.5, 0, "chicken breast raw"),
             (False, "Itlog", 143, 12.6, 0.7, "egg chicken whole raw"),
             (False, "Rice", 365, 7, 80, "rice white raw"),
-            (False, "Rice", 180, 7, 66, "rice"),
+            (False, "Rice", 300, 7, 66, "rice"),
+            (False, "Rice cake", 150, 3, 33, "rice"),
+            (False, "Rice noodles", 108, 1.8, 24, "rice noodles"),
             (False, "Puto", 230, 4, 50, "rice cake"),
             (False, "Suman", 220, 4, 48, "rice cake"),
             (False, "Bibingka", 280, 5, 45, "rice cake"),
@@ -615,6 +602,8 @@ class GenerateTest(ApiTest):
             (False, "Shirataki rice", 10, 0, 3, "shirataki"),
             (False, "Licorice", 200, 0, 50, "licorice"),
             (False, "Chicken breast", 120, 23, 0, "chicken breast raw"),
+            (False, "Chicken breast", 125, 25, 0, "chicken breast raw", 2.5),
+            (False, "Chicken wing", 191, 18, 0, "chicken wing raw", 13),
             (False, "Chicken liver", 119, 17, 0.7, "chicken liver raw"),
             (False, "Chicken cubes", 198, 15, 23, "bouillon chicken"),
             (False, "Tuna", 130, 29, 0, "tuna raw"),
@@ -623,7 +612,7 @@ class GenerateTest(ApiTest):
             (False, "Ham", 145, 21, 1.5, "ham raw"),
         ):
             with self.subTest(f"{name}, {calories}, {search}"):
-                food = meal_planning.AiFood(**ai_food(name, calories, protein, carbs, 0, 90, search))
+                food = meal_planning.AiFood(**ai_food(name, calories, protein, carbs, *(fats or [0]), 90, search))
                 self.assertEqual(bool(meal_planning.is_cooked(food)), cooked)
 
     def test_own_cooked_food(self):

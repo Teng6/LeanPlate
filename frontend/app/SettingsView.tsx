@@ -1,13 +1,13 @@
-import { FormEvent, ReactNode, useRef, useState } from "react";
+import { Dispatch, FormEvent, SetStateAction, useState } from "react";
 import {
-  Api, Settings, SettingsData, format, formatCalories, fromKg, parseInput, toKg, weightError,
+  Api, LoadNote, PageHeader, Settings, SettingsData, format, formatCalories, fromKg, macros, parseInput, slotName, toKg, weightError,
 } from "./shared";
 
 type Field = "sex" | "age" | "height" | "weight" | "activity" | "goal";
 
 // height_cm and weight_kg only change when the user types, so switching units never rounds them.
 // The form is the saved settings with the user's edits on top.
-type Form = {
+export type Form = {
   sex: Settings["sex"] | "";
   age: string;
   height_cm: number;
@@ -56,7 +56,7 @@ function findErrors(form: Form) {
   const errors: Partial<Record<Field, string>> = {};
   const age = parseInput(form.age);
   if (!form.sex) errors.sex = "Choose male or female";
-  if (!Number.isInteger(age) || age < 18 || age > 100) errors.age = "Enter a whole number from 18 to 100";
+  if (!Number.isInteger(age) || age < 18 || age > 100) errors.age = "Enter an age from 18 to 100, as a whole number";
   if (!(form.height_cm >= 100 && form.height_cm <= 250)) {
     errors.height = form.height_unit === "cm"
       ? "Enter a height from 100 to 250 cm"
@@ -69,19 +69,17 @@ function findErrors(form: Form) {
   return errors;
 }
 
-function Choices<T extends string>({ name, legend, hideLegend, options, value, error, className = "", onChange }: {
+function Choices<T extends string>({ name, legend, options, value, error, onChange }: {
   name: string;
   legend: string;
-  hideLegend?: boolean;
   options: { value: T; label: string; hint?: string }[];
   value: T | "";
   error?: string;
-  className?: string;
   onChange: (value: T) => void;
 }) {
   return (
-    <fieldset className={`choices ${className}`}>
-      <legend className={hideLegend ? "sr-only" : "confirm-label"}>{legend}</legend>
+    <fieldset className="choices">
+      <legend className="confirm-label">{legend}</legend>
       <div>
         {options.map((option, index) => (
           <label key={option.value}>
@@ -107,14 +105,18 @@ function FieldError({ name, error }: { name: string; error?: string }) {
   return error ? <p className="field-error" id={`settings-${name}-error`}>{error}</p> : null;
 }
 
-function NumberInput({ id, label, unit, value, error, onChange, children }: {
+// Shows the unit in use. A tap changes to the other one.
+function UnitButton({ name, unit, other, onClick }: { name: string; unit: string; other: string; onClick: () => void }) {
+  return <button className="unit-button" type="button" onClick={onClick} aria-label={`${name} unit: ${unit}. Change to ${other}`}>{unit}</button>;
+}
+
+function NumberInput({ id, label, unit, value, error, onChange }: {
   id: string;
   label: string;
-  unit: string;
+  unit?: string;
   value: string;
   error?: string;
   onChange: (value: string) => void;
-  children?: ReactNode;
 }) {
   return (
     <div className="price-input">
@@ -129,39 +131,40 @@ function NumberInput({ id, label, unit, value, error, onChange, children }: {
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
-      <span>{unit}</span>
-      {children}
+      {unit && <span>{unit}</span>}
     </div>
   );
 }
 
-export default function SettingsView({ api, data, loading, weighing, error, onRetry, onSaved }: {
+export default function SettingsView({ api, data, loading, weighing, error, edits, setEdits, saving, saveError, onSaving, onSaveFailed, onRetry, onSaved }: {
   api: Api;
   data: SettingsData | null;
   loading: boolean;
   weighing: boolean;
   error: string;
+  edits: Partial<Form>;
+  setEdits: Dispatch<SetStateAction<Partial<Form>>>;
+  saving: boolean;
+  saveError: string;
+  onSaving: (saving: boolean) => void;
+  onSaveFailed: (message: string) => void;
   onRetry: () => void;
   onSaved: (data: SettingsData) => void;
 }) {
   const [ready, setReady] = useState(false);
-  const [edits, setEdits] = useState<Partial<Form>>({});
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState("");
   const [saved, setSaved] = useState(false);
-  const saveLock = useRef(false);
 
   // Wait for fresh settings once. A later reload keeps the form open.
   if (!ready && data && !loading && !error) setReady(true);
 
   if (!ready || !data) {
-    return error ? (
-      <div className="analysis-error" role="alert">
-        <span>{error}</span>
-        <button type="button" onClick={onRetry}>Try again</button>
+    return (
+      <div className="view">
+        <PageHeader title="Settings" />
+        <LoadNote loading error={error} text="Loading settings..." reload={onRetry} />
       </div>
-    ) : <p className="view-note" role="status">Loading settings...</p>;
+    );
   }
 
   const form = toForm(data.settings, edits);
@@ -176,18 +179,17 @@ export default function SettingsView({ api, data, loading, weighing, error, onRe
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (saveLock.current || outdated) return;
+    if (saving || outdated) return;
     const found = findErrors(form);
     setErrors(found);
-    setSaveError("");
+    onSaving(false);
     setSaved(false);
     const first = Object.keys(found)[0];
     if (first) {
       document.getElementById(`settings-${first}`)?.focus();
       return;
     }
-    saveLock.current = true;
-    setSaving(true);
+    onSaving(true);
     try {
       onSaved(await api("/settings", "Could not save settings. Check the values and try again.", {
         sex: form.sex,
@@ -201,19 +203,18 @@ export default function SettingsView({ api, data, loading, weighing, error, onRe
       }, "PUT") as SettingsData);
       setEdits((current) => (current === edits ? {} : current)); // Keep what was typed while saving.
       setSaved(true);
+      onSaving(false);
     } catch (cause: unknown) {
-      setSaveError(cause instanceof Error ? cause.message : "Could not save settings");
-    } finally {
-      saveLock.current = false;
-      setSaving(false);
+      onSaveFailed(cause instanceof Error ? cause.message : "Could not save settings");
     }
   };
 
   const { daily, weekly } = data;
 
   return (
-    <div className="view">
-      <form className="confirm-card" onSubmit={save} noValidate>
+    <form className="view" onSubmit={save} noValidate>
+      <PageHeader title="Settings"><span className="confirm-label">Profile &amp; targets</span></PageHeader>
+      <section className="confirm-card" aria-label="Your profile">
         <Choices
           name="sex"
           legend="Sex"
@@ -223,67 +224,66 @@ export default function SettingsView({ api, data, loading, weighing, error, onRe
           onChange={(sex) => change({ sex }, "sex")}
         />
 
-        <div className="field">
-          <span className="confirm-label">Age</span>
-          <NumberInput id="age" label="Age in years" unit="years" value={form.age} error={errors.age} onChange={(age) => change({ age }, "age")} />
-          <FieldError name="age" error={errors.age} />
-        </div>
-
-        <div className="field">
-          <div className="field-heading">
-            <span className="confirm-label">Height</span>
-            <Choices
-              name="height-unit"
-              legend="Height unit"
-              hideLegend
-              options={[{ value: "cm", label: "cm" }, { value: "ft", label: "ft / in" }]}
-              value={form.height_unit}
-              onChange={(height_unit) => change({ height_unit, ...("height_cm" in edits && heightText(form.height_cm)) }, "height")}
-            />
-          </div>
-          {form.height_unit === "cm" ? (
-            <NumberInput id="height" label="Height in centimeters" unit="cm" value={form.cm} error={errors.height} onChange={(cm) => change({ cm, height_cm: parseInput(cm) }, "height")} />
-          ) : (
-            <div className="field-pair">
-              <NumberInput id="height" label="Height, feet" unit="ft" value={form.ft} error={errors.height} onChange={(ft) => change({ ft, height_cm: feetToCm(ft, form.inches) }, "height")} />
-              <NumberInput id="height-inches" label="Height, inches" unit="in" value={form.inches} error={errors.height} onChange={(inches) => change({ inches, height_cm: feetToCm(form.ft, inches) }, "height")} />
+        <div>
+          <div className={`body-fields${form.height_unit === "ft" ? " body-fields--ft" : ""}`}>
+            <div>
+              <div className="field-heading"><span className="confirm-label">Age</span></div>
+              <NumberInput id="age" label="Age in years" value={form.age} error={errors.age} onChange={(age) => change({ age }, "age")} />
             </div>
-          )}
-          <FieldError name="height" error={errors.height} />
-        </div>
-
-        <div className="field">
-          <div className="field-heading">
-            <span className="confirm-label">Weight</span>
-            <Choices
-              name="weight-unit"
-              legend="Weight unit"
-              hideLegend
-              options={[{ value: "kg", label: "kg" }, { value: "lb", label: "lb" }]}
-              value={form.weight_unit}
-              onChange={(weight_unit) => change({ weight_unit, ...("weight_kg" in edits && { weight: weightText(form.weight_kg, weight_unit) }) }, "weight")}
-            />
+            <div>
+              <div className="field-heading">
+                <span className="confirm-label">Height</span>
+                <UnitButton
+                  name="Height"
+                  unit={form.height_unit === "cm" ? "cm" : "ft / in"}
+                  other={form.height_unit === "cm" ? "feet and inches" : "cm"}
+                  onClick={() => change({ height_unit: form.height_unit === "cm" ? "ft" : "cm", ...("height_cm" in edits && heightText(form.height_cm)) }, "height")}
+                />
+              </div>
+              {form.height_unit === "cm" ? (
+                <NumberInput id="height" label="Height in centimeters" value={form.cm} error={errors.height} onChange={(cm) => change({ cm, height_cm: parseInput(cm) }, "height")} />
+              ) : (
+                <div className="field-pair">
+                  <NumberInput id="height" label="Height, feet" unit="ft" value={form.ft} error={errors.height} onChange={(ft) => change({ ft, height_cm: feetToCm(ft, form.inches) }, "height")} />
+                  <NumberInput id="height-inches" label="Height, inches" unit="in" value={form.inches} error={errors.height} onChange={(inches) => change({ inches, height_cm: feetToCm(form.ft, inches) }, "height")} />
+                </div>
+              )}
+            </div>
+            <div>
+              <div className="field-heading">
+                <span className="confirm-label">Weight</span>
+                <UnitButton
+                  name="Weight"
+                  unit={form.weight_unit}
+                  other={form.weight_unit === "kg" ? "lb" : "kg"}
+                  onClick={() => {
+                    const weight_unit = form.weight_unit === "kg" ? "lb" : "kg";
+                    change({ weight_unit, ...("weight_kg" in edits && { weight: weightText(form.weight_kg, weight_unit) }) }, "weight");
+                  }}
+                />
+              </div>
+              <NumberInput
+                id="weight"
+                label={form.weight_unit === "kg" ? "Weight in kilograms" : "Weight in pounds"}
+                value={form.weight}
+                error={errors.weight}
+                onChange={(weight) => change({ weight, weight_kg: toKg(parseInput(weight), form.weight_unit) }, "weight")}
+              />
+            </div>
           </div>
-          <NumberInput
-            id="weight"
-            label={form.weight_unit === "kg" ? "Weight in kilograms" : "Weight in pounds"}
-            unit={form.weight_unit}
-            value={form.weight}
-            error={errors.weight}
-            onChange={(weight) => change({ weight, weight_kg: toKg(parseInput(weight), form.weight_unit) }, "weight")}
-          />
+          <FieldError name="age" error={errors.age} />
+          <FieldError name="height" error={errors.height} />
           <FieldError name="weight" error={errors.weight} />
         </div>
 
         <Choices
           name="activity"
           legend="Activity"
-          className="choices--list"
           options={[
-            { value: "sedentary", label: "Sedentary", hint: "Mostly sitting, little or no exercise" },
-            { value: "light", label: "Light", hint: "Easy exercise 1 to 3 days a week" },
-            { value: "moderate", label: "Moderate", hint: "Exercise 3 to 5 days a week" },
-            { value: "heavy", label: "Heavy", hint: "Hard exercise 6 to 7 days a week" },
+            { value: "sedentary", label: "Sedentary", hint: "Little or no exercise" },
+            { value: "light", label: "Light", hint: "1 to 3 days a week" },
+            { value: "moderate", label: "Moderate", hint: "3 to 5 days a week" },
+            { value: "heavy", label: "Heavy", hint: "6 to 7 days a week" },
           ]}
           value={form.activity}
           error={errors.activity}
@@ -297,36 +297,36 @@ export default function SettingsView({ api, data, loading, weighing, error, onRe
           error={errors.goal}
           onChange={(goal) => change({ goal }, "goal")}
         />
-
-        {error && (
-          <div className="totals-error" role="alert">
-            <span>{error}</span>
-            <button type="button" onClick={onRetry}>Try again</button>
-          </div>
-        )}
-        {saveError && <p className="field-error" role="alert">{saveError}</p>}
-        <button className="save" type="submit" disabled={saving || outdated}>{saving ? "Saving..." : loading || weighing ? "Updating..." : "Save settings"}</button>
-        <p className="view-note" role="status">{saved ? "Saved. Your targets are below." : ""}</p>
-      </form>
+      </section>
 
       {daily && weekly && (
-        <section className="confirm-card">
-          <h2>Your targets</h2>
-          <table className="numbers">
-            <thead><tr><th scope="col">Target</th><th scope="col">Per day</th><th scope="col">Per week</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">Calories</th><td>{formatCalories(daily.calories)}</td><td>{formatCalories(weekly.calories)}</td></tr>
-              {(["protein", "carbs", "fats"] as const).map((macro) => (
-                <tr key={macro}>
-                  <th scope="row">{macro[0].toUpperCase() + macro.slice(1)}</th>
-                  <td>{formatCalories(daily[macro])}g</td>
-                  <td>{formatCalories(weekly[macro])}g</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <section className="view-section">
+          <h2 className="confirm-label">Calculated targets</h2>
+          <div className="field-pair">
+            {([["Daily", daily], ["Weekly", weekly]] as const).map(([name, target]) => (
+              <article className="confirm-card target-card" key={name}>
+                <h3 className="confirm-label">{name}</h3>
+                <p className="figure"><strong>{formatCalories(target.calories)}</strong> kcal</p>
+                <div>
+                  {macros.map((macro) => (
+                    <p className="total-row" key={macro}><span>{slotName(macro)}</span> <b>{formatCalories(target[macro])}g</b></p>
+                  ))}
+                </div>
+              </article>
+            ))}
+          </div>
         </section>
       )}
-    </div>
+
+      {error && (
+        <div className="totals-error" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={onRetry}>Try again</button>
+        </div>
+      )}
+      {saveError && <p className="field-error" role="alert">{saveError}</p>}
+      <p className="view-note" role="status">{saved ? "Saved. Your targets are up to date." : ""}</p>
+      <button className="save" type="submit" disabled={saving || outdated}>{saving ? "Saving..." : loading || weighing ? "Updating..." : "Save settings"}</button>
+    </form>
   );
 }

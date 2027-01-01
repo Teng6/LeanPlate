@@ -1,7 +1,6 @@
 import json
 import random
 import re
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import get_args
@@ -30,9 +29,6 @@ from schema import MealSlot
 
 SLOTS = get_args(MealSlot)
 MEALS_PER_SLOT = {"low": 2, "medium": 4, "high": 7}
-
-# shortcut: works for one server process, use a unique request id column if there are more
-save_lock = threading.Lock()
 
 PROMPT = """You write home-cooked Filipino meals for one person.
 All grams, nutrition numbers and prices are for raw food as bought, never cooked: per 100 g, uncooked rice has about 365 kcal, not 130, and skinless chicken breast about 120 kcal and 22 g protein, not 165 and 31.
@@ -81,8 +77,9 @@ class AiPlan(BaseModel):
     foods: list[AiFood]
 
 
-def list_foods():
-    return select_foods()
+def list_foods(hide_disliked=False):
+    foods = select_foods()
+    return remove_disliked(foods, foods) if hide_disliked else foods
 
 
 # shortcut: two saves at the same moment can both pass, add a unique index if that happens
@@ -117,14 +114,23 @@ def get_daily():
     return daily
 
 
-# shortcut: "berry" and "berries" do not match, add a rule for "ies" if that matters
 def words(name):
-    """Words without a plural ending, so "Eggs" is the same food as "egg"."""
-    return tuple(re.sub("(es|s|e)$", "", word) for word in re.findall(r"\w+", name.lower()))
+    """Words without a plural ending, so "Eggs" is the same food as "egg", and "berries" as "berry"."""
+    stems = [re.sub("(es|s|e)$", "", word) for word in re.findall(r"\w+", name.lower())]
+    return tuple(re.sub("y$", "i", stem) for stem in stems)
 
 
 def is_disliked(name, disliked):
     return any(food and set(food) <= set(words(name)) for food in disliked)
+
+
+def disliked_words(saved):
+    return [words(food["name"]) for food in saved if food["preference"] == "disliked"]
+
+
+def remove_disliked(foods, saved):
+    disliked = disliked_words(saved)
+    return [food for food in foods if not is_disliked(food["name"], disliked)]
 
 
 def make_item(day, meal_slot, dish, food, grams):
@@ -285,9 +291,14 @@ def is_cooked(food):
     found = set(words(f"{food.name} {food.usda_search}"))
     rice = found & set(words("rice bigas kanin sinandomeng dinorado jasmine"))
     chicken = found & set(words("chicken manok"))
-    # rice vinegar, rice wine and vegetable "rice" have fewer calories or carbs, rice cakes have more calories
-    cooked_rice = rice and 80 <= food.calories < 180 and food.carbs >= 15
-    cooked_chicken = chicken and food.protein > 24  # raw is at most about 23
+    ready_made = found & set(words(
+        "cake kakanin puto suman bibingka kutsinta biko palitaw espasol tikoy mochi noodle bihon vermicelli pancit "
+        "paper wrapper flour starch bran milk pudding cracker chip cereal syrup vinegar wine"
+    ))
+    # raw rice has about 365 kcal. Vegetable "rice" has fewer calories or carbs
+    cooked_rice = rice and not ready_made and 80 <= food.calories < 300 and food.carbs >= 15
+    # raw chicken has less protein or less fat
+    cooked_chicken = chicken and food.protein > 24 and food.protein + food.fats > 29
     # "fully cooked" ham is sold that way
     cooked_search = re.search(r"(?<!not )(?<!pre-)(?<!fully[ -])\bcooked\b", food.usda_search.lower())
     return cooked_rice or cooked_chicken or cooked_search
@@ -440,7 +451,7 @@ def make_reply(items, locks, daily):
 def generate_plan(budget, slots, variety, mode, locks, last_plan):
     daily = get_daily()
     saved = list_foods()
-    disliked = [words(food["name"]) for food in saved if food["preference"] == "disliked"]
+    disliked = disliked_words(saved)
 
     if mode == "reshuffle":
         for i, item in enumerate(last_plan):
@@ -479,40 +490,16 @@ def swap_food(plan, locks, old_food, new_food, targets):
     return make_reply(fit_to_targets(items, targets, [*locks, *other_days]), locks, targets)
 
 
-def is_same_plan(saved, new):
-    def sort(items):
-        keys = ("day", "meal_slot", "dish", "name", "grams", *NUTRIENTS, "price")
-        return sorted([item[key] for key in keys] for item in items)
-
-    def is_close(old, new):
-        # the database may round numbers
-        return all(abs(a - b) < 1 for a, b in zip(old, new))
-
-    old_items, new_items = sort(saved["plan_items"]), sort(new["items"])
-    numbers = ("weekly_budget", *(f"daily_{key}" for key in NUTRIENTS))
-    return (
-        all(saved[key] == new[key] for key in ("meal_slots", "variety"))
-        and is_close([saved[key] for key in numbers], [new[key] for key in numbers])
-        and len(old_items) == len(new_items)
-        and all(a[:4] == b[:4] and is_close(a[4:], b[4:]) for a, b in zip(old_items, new_items))
-    )
-
-
 def save_plan(plan):
     new = {
         "weekly_budget": plan.budget,
         "meal_slots": plan.slots,
         "variety": plan.variety,
         **{f"daily_{key}": value for key, value in plan.targets.model_dump().items()},
+        "request_id": str(plan.request_id) if plan.request_id else None,
         "items": [item.model_dump() for item in plan.items],
     }
-    # if the reply got lost, the app sends the same plan again, maybe while the first save still runs
-    with save_lock:
-        newest = select_plans()[:1]
-        saved = newest and select_plan(newest[0]["id"])
-        if saved and is_same_plan(saved, new):
-            return saved["id"]
-        return insert_plan(new)
+    return insert_plan(new)
 
 
 def list_plans():
