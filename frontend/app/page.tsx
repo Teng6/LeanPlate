@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import FoodsView, { useThumbs } from "./FoodsView";
 import { PlanView, SavedPlanView, SavedPlansView, usePlan } from "./PlanView";
@@ -443,9 +444,10 @@ export default function Home() {
     return () => window.clearTimeout(timeout);
   }, [status]);
 
+  // Next.js keeps this page, hidden, when a link opens /privacy or /terms. An open dialog would block that page.
+  // Photo URLs are kept, so the photos still show after coming back.
   useEffect(() => () => {
-    if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
-    messagePhotoUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((dialog) => dialog.close());
   }, []);
 
   const openView = (next: View, id = 0) => {
@@ -953,6 +955,12 @@ export default function Home() {
           </div>
         </section>
       )}
+      {view === "home" && (
+        <nav className="text-links" aria-label="Legal">
+          <Link className="text-link" href="/privacy">Privacy</Link>
+          <Link className="text-link" href="/terms">Terms</Link>
+        </nav>
+      )}
       {view === "chat" && (
         <section className="chat">
           {messages.map((message) => {
@@ -1257,6 +1265,10 @@ export default function Home() {
           />
           <p id="passcode-error" role="alert">{passcodeError}</p>
           <button type="submit" disabled={totalsLoading}>{totalsLoading ? "Checking..." : "Continue"}</button>
+          <nav className="text-links" aria-label="Legal">
+            <Link className="text-link" href="/privacy">Privacy</Link>
+            <Link className="text-link" href="/terms">Terms</Link>
+          </nav>
         </form>
       </dialog>
     </main>
