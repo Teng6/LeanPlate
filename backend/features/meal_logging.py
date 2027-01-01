@@ -1,6 +1,10 @@
 import base64
 import json
+import re
 
+from fastapi import HTTPException
+
+from features.limits import check_limit
 from features.meal_planning import remove_disliked
 from helpers.ai_client import ask_gemini
 from helpers.USDA_client import search_usda
@@ -24,13 +28,13 @@ Change the numbers to the grams eaten.
 If the search finds nothing useful or fails, estimate."""
 
 
-def get_today():
-    meals = select_meals(1)
+def get_today(user_id):
+    meals = select_meals(user_id, 1)
     items = [item for meal in meals for item in meal["food_items"]]  # type: ignore
     return add_up(items)
 
 
-def analyze_meal(photo, text, current_foods):
+def analyze_meal(user_id, photo, text, current_foods):
     input = []
 
     if current_foods:
@@ -47,6 +51,7 @@ def analyze_meal(photo, text, current_foods):
             "mime_type": photo.content_type,
         })
         
+    check_limit(user_id, "ai")
     result = ask_gemini(
         input,
         PROMPT,
@@ -56,18 +61,20 @@ def analyze_meal(photo, text, current_foods):
     )
     return result.items
 
-def search_food(query, hide_disliked=False):
+def search_food(user_id, query, hide_disliked=False):
+    check_limit(user_id, "search")
     foods = search_usda(query)
     if hide_disliked:
-        foods = remove_disliked(foods, select_foods())
+        foods = remove_disliked(foods, select_foods(user_id))
     return [Food(grams=100, **food) for food in foods]
 
-def store_photo(photo):
-    return upload_photo(photo)
+def store_photo(user_id, photo):
+    check_limit(user_id, "photo")
+    return upload_photo(user_id, photo)
 
 
-def save_meal(meal):
-    return insert_meal(meal)
-
-if __name__ == "__main__":
-    print(analyze_meal(None, "1 cup rice and chicken adobo", []))
+def save_meal(user_id, meal):
+    # deleting an account deletes the photos in its meals, so a meal may only have the user's own
+    if meal.photo_path is not None and not re.fullmatch(rf"{user_id}_[0-9a-f-]{{36}}\.(jpeg|png|webp)", meal.photo_path):
+        raise HTTPException(400, "This photo is not yours. Add it again")
+    return insert_meal(user_id, meal)

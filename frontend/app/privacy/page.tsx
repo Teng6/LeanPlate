@@ -14,34 +14,31 @@ export default function PrivacyPage() {
         <p className="view-note">Last updated: January 1, 2027</p>
 
         <section className="view-section">
-          <h2>One shared demo</h2>
-          <p>LeanPlate is a demo. It has no personal accounts. Everyone uses one shared passcode and sees the same data.</p>
-          <p>Anyone with the passcode can add meals and weigh-ins, and see the daily totals and the weigh-ins. They can also see and change the settings, foods and plans.</p>
-          <p>Do not enter anything you want to keep private from other people with the passcode.</p>
+          <h2>Your account</h2>
+          <p>LeanPlate is a demo with personal accounts. You log in with Google, or with your email and a password.</p>
+          <p>Other users cannot see or change your data.</p>
+          <p>The owner of LeanPlate runs the database, so the owner can see what is in it. The owner cannot see your password.</p>
         </section>
 
         <section className="view-section">
           <h2>What we save</h2>
-          <p>We save this in our database at Supabase:</p>
+          <p>We save this in our database at Supabase, under your account:</p>
           <ul>
+            <li>Login data: your email, when you joined and logged in, and a scrambled form of your password if you set one. With Google, also your name and a link to your Google picture. We do not get your Google password.</li>
+            <li>Login security data: your internet (IP) address and browser type.</li>
             <li>Meals you save: food names, grams, calories, protein, carbs, fats, meal type, time, price, and the photo if there is one.</li>
             <li>Settings: sex, age, height, weight, activity, goal, units, and your own calorie number if you set one.</li>
             <li>Weigh-ins: your weight and the time.</li>
             <li>Foods list: names, nutrition, prices, likes and dislikes.</li>
             <li>Meal plans you save: the meals, budget and daily targets.</li>
+            <li>Daily use: how many AI requests, photo uploads and food searches you made on a day. We use this for the daily limits.</li>
           </ul>
           <p>A meal is not saved in our database until you press save. But your photo and text go to Google as soon as you send them for checking. This happens before you save.</p>
         </section>
 
         <section className="view-section">
-          <h2>Wrong passcode tries</h2>
-          <p>If someone types a wrong passcode, we save their internet (IP) address, the time, and a scrambled code made from what they typed. We do not save the passcode they typed.</p>
-          <p>We use this to limit guessing. A try stops counting after 15 minutes. It is deleted the next time anyone&apos;s passcode is checked after that.</p>
-        </section>
-
-        <section className="view-section">
           <h2>What stays on your device</h2>
-          <p>Your browser keeps the passcode and your shopping list ticks. To remove them, clear this site&apos;s data in your browser.</p>
+          <p>Your browser keeps your login and your shopping list ticks. Log out removes the login. To remove the ticks too, clear this site&apos;s data in your browser.</p>
         </section>
 
         <section className="view-section">
@@ -54,8 +51,10 @@ export default function PrivacyPage() {
           <p>For meal plans, we also search for general market prices. Those searches have none of your data.</p>
           <h3>USDA FoodData Central (food numbers)</h3>
           <p>It gets the words typed in food search, and ingredient names for meal plans.</p>
+          <h3>Google login and email</h3>
+          <p>If you log in with Google, Google knows that you use LeanPlate. Emails to confirm your account or set a new password are sent through Gmail, so Google gets your email address and those emails.</p>
           <h3>Companies that run the app</h3>
-          <p>Vercel runs the screens. Render runs the server. Supabase keeps the database and photos.</p>
+          <p>Vercel runs the screens. Render runs the server. Supabase runs the login, and keeps the database and photos. Supabase also keeps a login log with your email, internet (IP) address and the time.</p>
           <p>The server log at Render gets a line for each request. It can include an internet (IP) address and the words typed in food search. The log also gets the web search words. When something goes wrong, it can also get food names, dish names and error details. Our code does not set how long Render keeps this log.</p>
         </section>
 
@@ -78,11 +77,11 @@ export default function PrivacyPage() {
 
         <section className="view-section">
           <h2>How to delete data</h2>
-          <p>Meals, settings, weigh-ins, foods and plans are not deleted automatically. They stay until someone deletes them.</p>
-          <p>You can delete foods and saved plans in the app. To delete meals, weigh-ins or settings, or to delete a photo sooner, email us:</p>
+          <p>Your data stays until you delete it. Only photos are deleted automatically.</p>
+          <p>To delete everything, open Settings and tap Delete my account. This deletes your account, meals, photos, weigh-ins, foods, meal plans and settings. You cannot undo it.</p>
+          <p>You can also delete single foods and saved plans in the app. To delete one meal or weigh-in, or a photo sooner, email us from the email of your account. Include the date and time of the meal:</p>
           <a className="text-link" href="mailto:michaelangelosamson91@gmail.com">michaelangelosamson91@gmail.com</a>
-          <p>Tell us what to delete. For a meal or photo, include the date and time of the meal. There are no accounts, so we cannot tell whose data is whose without this.</p>
-          <p>We delete it by hand. We cannot delete copies held by Google or Tavily.</p>
+          <p>Some copies can stay after that: what Google and Tavily already got, the logs at Render and Supabase, and backups of the database. We cannot delete the copies at Google or Tavily.</p>
         </section>
 
         <Link className="text-link" href="/terms">Read the terms</Link>

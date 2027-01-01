@@ -33,7 +33,6 @@ I can take a photo of a meal, fix it, and see my daily total update.
 ## Later
 - Chat coach (discuss after the MVP).
 - Voice input (cut first).
-- Accounts.
 
 ## If only two features survive
 Photo logging and daily totals.

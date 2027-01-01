@@ -4,10 +4,10 @@ import json
 import os
 import unittest
 from contextlib import redirect_stdout
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 # setUpModule blocks the network in this file too
-from test_backend import DUMMY_ENV, REQUEST_ID, main, setUpModule
+from test_backend import DUMMY_ENV, REQUEST_ID, USER, main, setUpModule
 
 from fastapi.testclient import TestClient
 
@@ -62,21 +62,21 @@ class FakeFoods:
             fake.start()
             test.addCleanup(fake.stop)
 
-    def select_foods(self):
+    def select_foods(self, user_id):
         return list(self.rows.values())
 
-    def insert_food(self, food):
+    def insert_food(self, user_id, food):
         self.last_id += 1
         self.rows[self.last_id] = {"id": self.last_id, **food}
         return self.rows[self.last_id]
 
-    def update_food_row(self, food_id, changes):
+    def update_food_row(self, user_id, food_id, changes):
         if food_id not in self.rows:
             return None
         self.rows[food_id].update(changes)
         return self.rows[food_id]
 
-    def delete_food_row(self, food_id):
+    def delete_food_row(self, user_id, food_id):
         return self.rows.pop(food_id, None)
 
 
@@ -85,10 +85,10 @@ class ApiTest(unittest.TestCase):
         env = patch.dict(os.environ, DUMMY_ENV)
         env.start()
         self.addCleanup(env.stop)
-        fake = patch.object(main, "count_try", return_value=True)
+        fake = patch.object(main, "check_token", return_value=USER)
         fake.start()
         self.addCleanup(fake.stop)
-        self.client = TestClient(main.app, headers={"X-Passcode": "test-pass"})
+        self.client = TestClient(main.app, headers={"Authorization": "Bearer good"})
 
     def check(self, response, status, body):
         self.assertEqual((response.status_code, response.json()), (status, body))
@@ -117,7 +117,7 @@ class FoodsTest(ApiTest):
         error = {"detail": "You already have this food"}
         self.check(self.client.post("/foods", json={"name": " eGG "}), 409, error)
         self.check(self.client.put("/foods/2", json={"name": "EGG"}), 409, error)
-        self.assertEqual([row["name"] for row in db.select_foods()], ["Egg", "Tofu"])
+        self.assertEqual([row["name"] for row in db.select_foods(USER)], ["Egg", "Tofu"])
 
     def test_unknown_id(self):
         FakeFoods(self)
@@ -144,7 +144,7 @@ class FoodsTest(ApiTest):
                     )
                     self.assertEqual(response.status_code, 422)
         self.assertEqual(self.client.put("/foods/x", json=EGG).status_code, 422)
-        self.assertEqual(db.select_foods(), [{"id": 1, **EGG}])
+        self.assertEqual(db.select_foods(USER), [{"id": 1, **EGG}])
 
     def test_database_down(self):
         for method, path, body, function, detail in (
@@ -163,12 +163,12 @@ class FoodsTest(ApiTest):
     def test_search_still_works(self):
         with patch.object(main, "search_food", return_value=[]) as search_food:
             self.check(self.client.get("/foods/search?query=egg"), 200, {"foods": []})
-        search_food.assert_called_once_with("egg", False)
+        search_food.assert_called_once_with(USER, "egg", False)
 
     def test_hide_disliked(self):
         db = FakeFoods(self)
         for name, preference in (("Chicken", "disliked"), ("Chicken thigh", "liked"), ("Tofu", None)):
-            db.insert_food({**NAME_ONLY, "name": name, "preference": preference})
+            db.insert_food(USER, {**NAME_ONLY, "name": name, "preference": preference})
         found = [
             {"name": name, "calories": 1, "protein": 1, "carbs": 1, "fats": 1}
             for name in ("Chickens, raw", "Chickpeas, raw")
@@ -196,22 +196,24 @@ class FoodsTest(ApiTest):
         with patch.object(data_access, "db") as db:
             table = db.table.return_value
 
-            table.select.return_value.order.return_value.execute.return_value.data = [row]
-            self.assertEqual(data_access.select_foods(), [row])
-            table.select.return_value.order.assert_called_once_with("name")
+            table.select.return_value.eq.return_value.order.return_value.execute.return_value.data = [row]
+            self.assertEqual(data_access.select_foods(USER), [row])
+            table.select.return_value.eq.assert_called_once_with("user_id", USER)
+            table.select.return_value.eq.return_value.order.assert_called_once_with("name")
 
             table.insert.return_value.execute.return_value.data = [row]
-            self.assertEqual(data_access.insert_food(EGG), row)
-            table.insert.assert_called_once_with(EGG)
+            self.assertEqual(data_access.insert_food(USER, EGG), row)
+            table.insert.assert_called_once_with({**EGG, "user_id": USER})
 
             for call, query in (
-                (lambda: data_access.update_food_row(1, EGG), table.update),
-                (lambda: data_access.delete_food_row(1), table.delete),
+                (lambda: data_access.update_food_row(USER, 1, EGG), table.update),
+                (lambda: data_access.delete_food_row(USER, 1), table.delete),
             ):
-                result = query.return_value.eq.return_value.execute.return_value
+                result = query.return_value.eq.return_value.eq.return_value.execute.return_value
                 result.data = [row]
                 self.assertEqual(call(), row)
                 query.return_value.eq.assert_called_with("id", 1)
+                query.return_value.eq.return_value.eq.assert_called_with("user_id", USER)
                 result.data = []
                 self.assertIsNone(call())
             table.update.assert_called_with(EGG)
@@ -230,7 +232,7 @@ class PlansTest(ApiTest):
                 body = {**PLAN, "request_id": request_id} if request_id else PLAN
                 self.check(self.client.post("/meal-plans", json=body), 200, {"plan_id": 7})
                 row = {**PLAN_ROW, "request_id": request_id}
-                db.rpc.assert_called_with("save_plan", {"p_plan": row, "p_items": ITEMS})
+                db.rpc.assert_called_with("save_plan", {"p_user_id": USER, "p_plan": row, "p_items": ITEMS})
         self.assertEqual(db.rpc.call_count, 2)
         # 2200.0 would not fit a whole number column
         self.assertIs(type(db.rpc.call_args.args[1]["p_plan"]["daily_calories"]), int)
@@ -267,7 +269,8 @@ class PlansTest(ApiTest):
              "meal_slots": ["dinner"], "variety": "high", "plan_items": []},
         ]
         with patch.object(data_access, "db") as db:
-            order = db.table.return_value.select.return_value.order
+            mine = db.table.return_value.select.return_value.eq
+            order = mine.return_value.order
             order.return_value.execute.return_value.data = rows
             self.check(self.client.get("/meal-plans"), 200, {"plans": [
                 {"id": 2, "created_at": "2026-12-31T01:00:00+00:00", "weekly_budget": 1500,
@@ -279,13 +282,14 @@ class PlansTest(ApiTest):
         db.table.return_value.select.assert_called_once_with(
             "id, created_at, weekly_budget, meal_slots, variety, plan_items(price)"
         )
+        mine.assert_called_once_with("user_id", USER)
         order.assert_called_once_with("created_at", desc=True)
 
     def test_open(self):
         plan = {"id": 7, "created_at": "2026-12-31T01:00:00+00:00", **PLAN_ROW}
         with patch.object(data_access, "db") as db:
             query = db.table.return_value.select.return_value.eq
-            order = query.return_value.order
+            order = query.return_value.eq.return_value.order
             order.return_value.order.return_value.execute.return_value.data = [{**plan, "plan_items": ITEMS}]
             self.check(self.client.get("/meal-plans/7"), 200, {
                 "plan": plan,
@@ -296,6 +300,7 @@ class PlansTest(ApiTest):
                 ],
             })
             query.assert_called_once_with("id", 7)
+            query.return_value.eq.assert_called_once_with("user_id", USER)
             order.assert_called_once_with("day", foreign_table="plan_items")
             order.return_value.order.assert_called_once_with("id", foreign_table="plan_items")
 
@@ -305,22 +310,15 @@ class PlansTest(ApiTest):
 
     def test_delete(self):
         with patch.object(data_access, "db") as db:
-            steps = []
-
-            def table(name):
-                query = MagicMock()
-
-                def eq(column, value):
-                    steps.append((name, column, value))
-                    query.execute.return_value.data = [{"id": 7}] if (name, value) == ("meal_plans", 7) else []
-                    return query
-
-                query.delete.return_value.eq = eq
-                return query
-
-            db.table.side_effect = table
+            query = db.table.return_value.delete.return_value.eq
+            result = query.return_value.eq.return_value.execute.return_value
+            result.data = [{"id": 7}]
             self.check(self.client.delete("/meal-plans/7"), 200, {"deleted": 1})
-            self.assertEqual(steps, [("plan_items", "plan_id", 7), ("meal_plans", "id", 7)])
+            query.assert_called_once_with("id", 7)
+            query.return_value.eq.assert_called_once_with("user_id", USER)
+            # only the plan: a second query for its foods could hit another user's plan
+            db.table.assert_called_once_with("meal_plans")
+            result.data = []
             self.check(self.client.delete("/meal-plans/9"), 404, {"detail": "Plan not found"})
 
     def test_database_down(self):

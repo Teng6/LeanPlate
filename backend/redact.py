@@ -5,7 +5,6 @@ SECRETS = (
     "GEMINI_API_KEY",
     "USDA_API_KEY",
     "TAVILY_API_KEY",
-    "DEMO_PASSCODE",
     "CLEANUP_KEY",
 )
 

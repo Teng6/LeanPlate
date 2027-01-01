@@ -1,16 +1,14 @@
 from contextlib import contextmanager
-import hmac
 import os
-import secrets
-from ipaddress import IPv6Address, ip_address
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter
 
+from features.account import delete_account
 from features.cleanup import check_cleanup_key, cleanup_photos
 from features.meal_logging import analyze_meal, get_today, save_meal, scale_food, search_food, store_photo
 from features.meal_planning import (
@@ -27,50 +25,36 @@ from features.meal_planning import (
 )
 from features.progress import add_weight, get_history, get_weights
 from features.settings import get_settings, save_settings
-from helpers.data_access import count_try
+from helpers.data_access import check_token
 from redact import redact
 from schema import Food, GenerateRequest, Meal, MealPlan, SavedFood, Settings, SwapRequest
 
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
-MAX_WRONG_TRIES = 20
-WRONG_TRY_SECONDS = 15 * 60
 
 # query values are text, so change them to int first
 Days = Annotated[Literal[7, 30], BeforeValidator(int)]
 
 
-def group_address(address):
-    """One home connection has a whole /64 of IPv6 addresses, so count those as one."""
-    try:
-        ip = ip_address(address)
-    except ValueError:
-        return address
-    if ip.version == 4:
-        return address
-    return str(ip.ipv4_mapped or IPv6Address(int(ip) >> 64 << 64))
+def check_user(authorization: str = Header("")):
+    """The id of the logged-in user. It comes only from the token, never from what the app sends."""
+    kind, _, token = authorization.partition(" ")
+    user_id = None
+    if kind.lower() == "bearer" and token:
+        with clear_error(503, "Could not check your login. Try again"):
+            user_id = check_token(token)
+    if not user_id:
+        raise HTTPException(401, "Log in again")
+    return user_id
 
 
-def check_passcode(request: Request, x_passcode: str = Header("")):
-    passcode = os.getenv("DEMO_PASSCODE")
-    if not passcode:
-        raise HTTPException(503, "DEMO_PASSCODE is not set on the server")
-    wrong = not secrets.compare_digest(x_passcode.encode(), passcode.encode())
-    if x_passcode:  # the app sends an empty one before the user types it
-        # Cloudflare is in front of Render and always sets this header. X-Forwarded-For can be faked
-        address = request.headers.get("CF-Connecting-IP") or request.client.host
-        # keyed, so a leaked table cannot be used to guess near-miss passcodes
-        digest = hmac.new(os.environ["SUPABASE_SECRET_KEY"].encode(), x_passcode.encode(), "sha256").hexdigest()
-        with clear_error(503, "Could not check the passcode. Try again"):
-            allowed = count_try(group_address(address), digest, wrong, MAX_WRONG_TRIES, WRONG_TRY_SECONDS)
-        if not allowed:
-            raise HTTPException(429, "Too many wrong passcode tries. Wait 15 minutes and try again")
-    if wrong:
-        raise HTTPException(401, "Wrong passcode")
+UserId = Annotated[str, Depends(check_user)]
 
 
 def check_photo(photo):
     if photo.content_type not in ("image/jpeg", "image/png", "image/webp"):
         raise HTTPException(400, "Use a JPEG, PNG or WebP photo")
+    if not photo.size:
+        raise HTTPException(400, "This photo is empty. Choose another one")
     if photo.size > MAX_PHOTO_BYTES:
         raise HTTPException(413, "Photo must be 10 MB or smaller")
 
@@ -86,7 +70,8 @@ def clear_error(status, detail):
         raise HTTPException(status, detail)
 
 
-app = FastAPI(dependencies=[Depends(check_passcode)])
+# Every endpoint needs check_user, except /cleanup, which has its own key
+app = FastAPI()
 
 allowed_origins = [
     origin.strip()
@@ -110,9 +95,9 @@ def invalid_request(request, error):
 
 
 @app.get("/today")
-def today():
+def today(user_id: UserId):
     with clear_error(502, "Could not load today's totals"):
-        return get_today()
+        return get_today(user_id)
 
 
 class ScaleRequest(BaseModel):
@@ -121,12 +106,14 @@ class ScaleRequest(BaseModel):
 
 
 @app.get("/foods/search")
-def foods_search(query: str, hide_disliked: bool = False):
+def foods_search(user_id: UserId, query: str, hide_disliked: bool = False):
+    if not query.strip():
+        raise HTTPException(400, "Type a food to search")
     with clear_error(502, "Food search failed"):
-        return {"foods": search_food(query, hide_disliked)}
+        return {"foods": search_food(user_id, query, hide_disliked)}
 
 
-@app.post("/foods/scale")
+@app.post("/foods/scale", dependencies=[Depends(check_user)])
 def foods_scale(data: ScaleRequest):
     too_much = "With these grams this food goes over 10,000 kcal or 10,000 g of a nutrient. Use fewer grams"
     with clear_error(400, too_much):
@@ -134,37 +121,38 @@ def foods_scale(data: ScaleRequest):
 
 
 @app.get("/foods")
-def foods(hide_disliked: bool = False):
+def foods(user_id: UserId, hide_disliked: bool = False):
     with clear_error(502, "Could not load your foods"):
-        return {"foods": list_foods(hide_disliked)}
+        return {"foods": list_foods(user_id, hide_disliked)}
 
 
 @app.post("/foods")
-def new_food(food: SavedFood):
+def new_food(user_id: UserId, food: SavedFood):
     with clear_error(502, "Could not save the food"):
-        return add_food(food)
+        return add_food(user_id, food)
 
 
 @app.put("/foods/{food_id}")
-def change_food(food_id: int, food: SavedFood):
+def change_food(user_id: UserId, food_id: int, food: SavedFood):
     with clear_error(502, "Could not save the food"):
-        return update_food(food_id, food)
+        return update_food(user_id, food_id, food)
 
 
 @app.delete("/foods/{food_id}")
-def remove_food(food_id: int):
+def remove_food(user_id: UserId, food_id: int):
     with clear_error(502, "Could not delete the food"):
-        delete_food(food_id)
+        delete_food(user_id, food_id)
         return {"deleted": 1}
 
 
 @app.post("/meals/analyze")
 def analyze(
+    user_id: UserId,
     photo: UploadFile | None = File(None),
     text: str | None = Form(None),
     current_foods: str = Form("[]"),
 ):
-    if not photo and not text:
+    if not photo and not (text and text.strip()):
         raise HTTPException(400, "Send a photo or text")
     if photo:
         check_photo(photo)
@@ -173,26 +161,27 @@ def analyze(
         foods = TypeAdapter(list[Food]).validate_json(current_foods)
 
     with clear_error(503, "AI is busy, try again"):
-        return {"foods": analyze_meal(photo, text, foods)}
+        return {"foods": analyze_meal(user_id, photo, text, foods)}
 
 
 @app.post("/photos")
-def photos(photo: UploadFile):
+def photos(user_id: UserId, photo: UploadFile):
     check_photo(photo)
     with clear_error(502, "Could not save the photo"):
-        return {"photo_path": store_photo(photo)}
+        return {"photo_path": store_photo(user_id, photo)}
 
 
 @app.post("/meals")
-def meals(meal: Meal):
+def meals(user_id: UserId, meal: Meal):
     with clear_error(502, "Could not save the meal"):
-        return {"meal_id": save_meal(meal)}
+        return {"meal_id": save_meal(user_id, meal)}
 
 
 @app.post("/meal-plans/generate")
-def generate(data: GenerateRequest):
+def generate(user_id: UserId, data: GenerateRequest):
     with clear_error(502, "Could not make the plan"):
         return generate_plan(
+            user_id,
             data.budget,
             data.slots,
             data.variety,
@@ -202,7 +191,7 @@ def generate(data: GenerateRequest):
         )
 
 
-@app.post("/meal-plans/swap")
+@app.post("/meal-plans/swap", dependencies=[Depends(check_user)])
 def swap(data: SwapRequest):
     with clear_error(502, "Could not swap the food"):
         items = [item.model_dump() for item in data.items]
@@ -210,46 +199,46 @@ def swap(data: SwapRequest):
 
 
 @app.post("/meal-plans")
-def new_plan(plan: MealPlan):
+def new_plan(user_id: UserId, plan: MealPlan):
     with clear_error(502, "Could not save the plan"):
-        return {"plan_id": save_plan(plan)}
+        return {"plan_id": save_plan(user_id, plan)}
 
 
 @app.get("/meal-plans")
-def plans():
+def plans(user_id: UserId):
     with clear_error(502, "Could not load your plans"):
-        return {"plans": list_plans()}
+        return {"plans": list_plans(user_id)}
 
 
 @app.get("/meal-plans/{plan_id}")
-def open_plan(plan_id: int):
+def open_plan(user_id: UserId, plan_id: int):
     with clear_error(502, "Could not load the plan"):
-        return get_plan(plan_id)
+        return get_plan(user_id, plan_id)
 
 
 @app.delete("/meal-plans/{plan_id}")
-def remove_plan(plan_id: int):
+def remove_plan(user_id: UserId, plan_id: int):
     with clear_error(502, "Could not delete the plan"):
-        delete_plan(plan_id)
+        delete_plan(user_id, plan_id)
         return {"deleted": 1}
 
 
 @app.get("/settings")
-def settings():
+def settings(user_id: UserId):
     with clear_error(502, "Could not load your settings"):
-        return get_settings()
+        return get_settings(user_id)
 
 
 @app.put("/settings")
-def change_settings(data: Settings):
+def change_settings(user_id: UserId, data: Settings):
     with clear_error(502, "Could not save your settings"):
-        return save_settings(data)
+        return save_settings(user_id, data)
 
 
 @app.get("/history")
-def history(days: Days):
+def history(user_id: UserId, days: Days):
     with clear_error(502, "Could not load your history"):
-        return {"days": get_history(days)}
+        return {"days": get_history(user_id, days)}
 
 
 class WeightRequest(BaseModel):
@@ -257,15 +246,22 @@ class WeightRequest(BaseModel):
 
 
 @app.get("/weights")
-def weights(days: Days):
+def weights(user_id: UserId, days: Days):
     with clear_error(502, "Could not load your weigh-ins"):
-        return {"weights": get_weights(days)}
+        return {"weights": get_weights(user_id, days)}
 
 
 @app.post("/weights")
-def weigh_in(data: WeightRequest):
+def weigh_in(user_id: UserId, data: WeightRequest):
     with clear_error(502, "Could not save your weigh-in"):
-        return {"weight_kg": add_weight(data.weight_kg)}
+        return {"weight_kg": add_weight(user_id, data.weight_kg)}
+
+
+@app.delete("/account")
+def remove_account(user_id: UserId):
+    with clear_error(502, "Could not delete your account. Try again"):
+        delete_account(user_id)
+        return {"deleted": 1}
 
 
 @app.post("/cleanup")

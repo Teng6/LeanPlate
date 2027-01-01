@@ -8,6 +8,7 @@ from typing import get_args
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from features.limits import check_limit
 from features.settings import get_settings
 from helpers.ai_client import ask_gemini
 from helpers.data_access import (
@@ -77,38 +78,38 @@ class AiPlan(BaseModel):
     foods: list[AiFood]
 
 
-def list_foods(hide_disliked=False):
-    foods = select_foods()
+def list_foods(user_id, hide_disliked=False):
+    foods = select_foods(user_id)
     return remove_disliked(foods, foods) if hide_disliked else foods
 
 
-# shortcut: two saves at the same moment can both pass, add a unique index if that happens
-def check_name(name, food_id=None):
-    for row in select_foods():
+# shortcut: two saves at the same moment can both pass if only the capital letters differ, add a unique index if that happens
+def check_name(user_id, name, food_id=None):
+    for row in select_foods(user_id):
         if row["id"] != food_id and row["name"].strip().casefold() == name.casefold():
             raise HTTPException(409, "You already have this food")
 
 
-def add_food(food):
-    check_name(food.name)
-    return insert_food(food.model_dump())
+def add_food(user_id, food):
+    check_name(user_id, food.name)
+    return insert_food(user_id, food.model_dump())
 
 
-def update_food(food_id, food):
-    check_name(food.name, food_id)
-    row = update_food_row(food_id, food.model_dump())
+def update_food(user_id, food_id, food):
+    check_name(user_id, food.name, food_id)
+    row = update_food_row(user_id, food_id, food.model_dump())
     if not row:
         raise HTTPException(404, "Food not found")
     return row
 
 
-def delete_food(food_id):
-    if not delete_food_row(food_id):
+def delete_food(user_id, food_id):
+    if not delete_food_row(user_id, food_id):
         raise HTTPException(404, "Food not found")
 
 
-def get_daily():
-    daily = get_settings()["daily"]
+def get_daily(user_id):
+    daily = get_settings(user_id)["daily"]
     if not daily:
         raise HTTPException(409, "Set your goals first")
     return daily
@@ -448,9 +449,9 @@ def make_reply(items, locks, daily):
     }
 
 
-def generate_plan(budget, slots, variety, mode, locks, last_plan):
-    daily = get_daily()
-    saved = list_foods()
+def generate_plan(user_id, budget, slots, variety, mode, locks, last_plan):
+    daily = get_daily(user_id)
+    saved = list_foods(user_id)
     disliked = disliked_words(saved)
 
     if mode == "reshuffle":
@@ -464,6 +465,7 @@ def generate_plan(budget, slots, variety, mode, locks, last_plan):
         counts = count_new_meals(slots, variety, kept)
         new_plan = []
         if any(counts.values()) or any(meal["number"] for meal in kept):
+            check_limit(user_id, "ai")
             input = write_input(budget, daily, counts, kept, saved)
             new_plan = write_meals(input, counts, kept, saved, disliked)
         items, locks = keep_locks(new_plan, last_plan, locks, disliked)
@@ -490,7 +492,7 @@ def swap_food(plan, locks, old_food, new_food, targets):
     return make_reply(fit_to_targets(items, targets, [*locks, *other_days]), locks, targets)
 
 
-def save_plan(plan):
+def save_plan(user_id, plan):
     new = {
         "weekly_budget": plan.budget,
         "meal_slots": plan.slots,
@@ -499,24 +501,24 @@ def save_plan(plan):
         "request_id": str(plan.request_id) if plan.request_id else None,
         "items": [item.model_dump() for item in plan.items],
     }
-    return insert_plan(new)
+    return insert_plan(user_id, new)
 
 
-def list_plans():
-    plans = select_plans()
+def list_plans(user_id):
+    plans = select_plans(user_id)
     for plan in plans:
         plan["price"] = round(sum(item["price"] for item in plan.pop("plan_items")), 2)
     return plans
 
 
-def get_plan(plan_id):
-    plan = select_plan(plan_id)
+def get_plan(user_id, plan_id):
+    plan = select_plan(user_id, plan_id)
     if not plan:
         raise HTTPException(404, "Plan not found")
     items = plan.pop("plan_items")
     return {"plan": plan, "items": items, "shopping_list": make_shopping_list(items)}
 
 
-def delete_plan(plan_id):
-    if not delete_plan_row(plan_id):
+def delete_plan(user_id, plan_id):
+    if not delete_plan_row(user_id, plan_id):
         raise HTTPException(404, "Plan not found")

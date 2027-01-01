@@ -38,8 +38,9 @@ export default function TermsPage() {
         <section className="view-section">
           <h2>Rules</h2>
           <ul>
-            <li>Do not share the passcode with people who were not invited.</li>
-            <li>Do not try to guess the passcode.</li>
+            <li>Keep your password to yourself.</li>
+            <li>Do not try to get into other people&apos;s accounts.</li>
+            <li>Do not make extra accounts to get around the daily limits.</li>
             <li>Send only photos you have the right to use.</li>
             <li>Do not send photos of other people.</li>
             <li>Do not send illegal or harmful content.</li>
@@ -48,8 +49,13 @@ export default function TermsPage() {
         </section>
 
         <section className="view-section">
+          <h2>Daily limits</h2>
+          <p>AI requests, photo uploads and food searches have a limit for each user and day. The app tells you when you reach one. The limits start again at midnight, Philippine time.</p>
+        </section>
+
+        <section className="view-section">
           <h2>Your data</h2>
-          <p>The privacy page says what we save, who gets it, and how to ask us to delete it.</p>
+          <p>The privacy page says what we save, who gets it, and how to delete it.</p>
           <Link className="text-link" href="/privacy">Read the privacy page</Link>
         </section>
 

@@ -1,5 +1,4 @@
 # Run: python -m unittest test_backend
-import hmac
 import io
 import json
 import os
@@ -12,7 +11,6 @@ DUMMY_ENV = {
     "SUPABASE_URL": "http://localhost",
     "SUPABASE_SECRET_KEY": "dummy",
     "GEMINI_API_KEY": "dummy-gemini",
-    "DEMO_PASSCODE": "test-pass",
     "CLEANUP_KEY": "test-cleanup",
     "ALLOWED_ORIGINS": "http://localhost:3000",
 }
@@ -46,6 +44,7 @@ CUT = {"calories": 2259, "protein": 128, "carbs": 295, "fats": 63}
 CUSTOM = {"calories": 2000, "protein": 128, "carbs": 246, "fats": 56}
 NEVER_SAVED = {"settings": None, "calculated_calories": None, "daily": None, "weekly": None}
 ORIGIN = "http://localhost:3000"
+USER = "11111111-1111-4111-8111-111111111111"
 REQUEST_ID = "3f2b8c1e-6d4a-4f7b-9a55-0c1d2e3f4a5b"
 
 
@@ -289,19 +288,19 @@ class FakeDb:
                 fake.start()
                 test.addCleanup(fake.stop)
 
-    def select_settings(self):
+    def select_settings(self, user_id):
         return self.settings
 
-    def upsert_settings(self, settings):
+    def upsert_settings(self, user_id, settings):
         self.calls.append("settings")
         if self.fail_upsert:
             raise RuntimeError("db down")
         self.settings = settings
 
-    def select_weights(self, days):
+    def select_weights(self, user_id, days):
         return self.weights
 
-    def insert_weight(self, weight_kg):
+    def insert_weight(self, user_id, weight_kg):
         self.calls.append("weight")
         self.weights.append({"weight_kg": weight_kg, "logged_at": "2026-01-10T00:00:00+00:00"})
 
@@ -309,23 +308,23 @@ class FakeDb:
 class SettingsTest(unittest.TestCase):
     def test_never_saved(self):
         FakeDb(self)
-        self.assertEqual(settings_feature.get_settings(), NEVER_SAVED)
+        self.assertEqual(settings_feature.get_settings(USER), NEVER_SAVED)
 
     def test_weight_used(self):
         db = FakeDb(self, SETTINGS)
         weekly = {"calories": 15813, "protein": 896, "carbs": 2065, "fats": 441}
         self.assertEqual(
-            settings_feature.get_settings(),
+            settings_feature.get_settings(USER),
             {"settings": SETTINGS, "calculated_calories": 2259, "daily": CUT, "weekly": weekly},
         )
         db.weights = [{"weight_kg": 85}, {"weight_kg": 95}]
-        result = settings_feature.get_settings()
+        result = settings_feature.get_settings(USER)
         self.assertEqual(result["daily"]["protein"], 144)  # 1.6 * 90
         self.assertEqual(result["settings"]["weight_kg"], 80)
 
     def test_custom_calories(self):
         db = FakeDb(self)
-        custom = settings_feature.save_settings(Settings(**{**SETTINGS, "custom_calories": 2000}))
+        custom = settings_feature.save_settings(USER, Settings(**{**SETTINGS, "custom_calories": 2000}))
         self.assertEqual(custom, {
             "settings": {**SETTINGS, "custom_calories": 2000},
             "calculated_calories": 2259,
@@ -335,36 +334,36 @@ class SettingsTest(unittest.TestCase):
 
         # a weigh-in keeps the number, only the calculated one and protein follow the weight
         db.weights = []
-        progress.add_weight(90)
+        progress.add_weight(USER, 90)
         self.assertEqual(db.settings, {**SETTINGS, "weight_kg": 90, "custom_calories": 2000})
-        result = settings_feature.get_settings()
+        result = settings_feature.get_settings(USER)
         self.assertEqual(
             (result["calculated_calories"], result["daily"]["calories"], result["daily"]["protein"]), (2414, 2000, 144)
         )
 
-        cleared = settings_feature.save_settings(Settings(**{**SETTINGS, "weight_kg": 90}))
+        cleared = settings_feature.save_settings(USER, Settings(**{**SETTINGS, "weight_kg": 90}))
         self.assertIsNone(db.settings["custom_calories"])
         self.assertEqual((cleared["calculated_calories"], cleared["daily"]["calories"]), (2414, 2414))
 
     def test_save_adds_weigh_in_only_when_weight_changes(self):
         db = FakeDb(self)
-        first = settings_feature.save_settings(Settings(**SETTINGS))
+        first = settings_feature.save_settings(USER, Settings(**SETTINGS))
         self.assertEqual(db.calls, ["weight", "settings"])
         self.assertEqual((first["settings"], first["daily"]), (SETTINGS, CUT))
 
         db.calls.clear()
-        settings_feature.save_settings(Settings(**{**SETTINGS, "goal": "bulk"}))
+        settings_feature.save_settings(USER, Settings(**{**SETTINGS, "goal": "bulk"}))
         self.assertEqual(db.calls, ["settings"])
 
         db.calls.clear()
-        settings_feature.save_settings(Settings(**{**SETTINGS, "weight_kg": 82}))
+        settings_feature.save_settings(USER, Settings(**{**SETTINGS, "weight_kg": 82}))
         self.assertEqual(db.calls, ["weight", "settings"])
         self.assertEqual([row["weight_kg"] for row in db.weights], [80, 82])
 
     def test_retry_keeps_weigh_in(self):
         for save in (
-            lambda: settings_feature.save_settings(Settings(**{**SETTINGS, "weight_kg": 82})),
-            lambda: progress.add_weight(82),
+            lambda: settings_feature.save_settings(USER, Settings(**{**SETTINGS, "weight_kg": 82})),
+            lambda: progress.add_weight(USER, 82),
         ):
             db = FakeDb(self, SETTINGS)
             db.fail_upsert = True
@@ -381,12 +380,12 @@ class SettingsTest(unittest.TestCase):
 class ProgressTest(unittest.TestCase):
     def test_add_weight(self):
         db = FakeDb(self)
-        self.assertEqual(progress.add_weight(81), 81)
+        self.assertEqual(progress.add_weight(USER, 81), 81)
         self.assertEqual(db.calls, ["weight"])
 
         db.settings = SETTINGS
         db.calls.clear()
-        self.assertEqual(progress.add_weight(82), 82)
+        self.assertEqual(progress.add_weight(USER, 82), 82)
         self.assertEqual(db.calls, ["weight", "settings"])
         self.assertEqual(db.settings, {**SETTINGS, "weight_kg": 82})
 
@@ -406,9 +405,9 @@ class ProgressTest(unittest.TestCase):
             patch.object(progress, "datetime", wraps=datetime) as clock,
         ):
             clock.now.side_effect = now.astimezone
-            week = progress.get_history(7)
-            select.assert_called_once_with(7)
-            month = progress.get_history(30)
+            week = progress.get_history(USER, 7)
+            select.assert_called_once_with(USER, 7)
+            month = progress.get_history(USER, 30)
 
         self.assertEqual([day["date"] for day in week], [f"2026-01-{day:02}" for day in range(5, 12)])
         self.assertEqual([day["spent"] for day in week], [50.1, 0, 0, 0, 10.1, 20.2, 0.1])
@@ -427,28 +426,30 @@ class ProgressTest(unittest.TestCase):
             clock.now.side_effect = now.astimezone
             table = db.table.return_value
 
-            data_access.select_meals(1)
-            meals = table.select.return_value.gte
+            data_access.select_meals(USER, 1)
+            mine = table.select.return_value.eq
+            meals = mine.return_value.gte
             meals.assert_called_once_with("eaten_at", "2026-01-11T00:00:00+08:00")
             # a meal dated tomorrow is not in today's totals
             meals.return_value.lt.assert_called_once_with("eaten_at", "2026-01-12T00:00:00+08:00")
             meals.reset_mock()
 
-            data_access.select_weights(7)
-            table.select.return_value.gte.assert_called_once_with("logged_at", "2026-01-05T00:00:00+08:00")
-            table.select.return_value.gte.return_value.order.assert_called_once_with("logged_at")
-            data_access.insert_weight(80)
-            table.insert.assert_called_once_with({"weight_kg": 80})
+            data_access.select_weights(USER, 7)
+            meals.assert_called_once_with("logged_at", "2026-01-05T00:00:00+08:00")
+            meals.return_value.order.assert_called_once_with("logged_at")
+            data_access.insert_weight(USER, 80)
+            table.insert.assert_called_once_with({"user_id": USER, "weight_kg": 80})
 
             rows = table.select.return_value.eq.return_value.execute.return_value
             rows.data = []
-            self.assertIsNone(data_access.select_settings())
+            self.assertIsNone(data_access.select_settings(USER))
             rows.data = [SETTINGS]
-            self.assertEqual(data_access.select_settings(), SETTINGS)
+            self.assertEqual(data_access.select_settings(USER), SETTINGS)
             # every column is read, so a weigh-in does not lose one when it saves the row again
             self.assertEqual(table.select.call_args.args[0].split(", "), list(SETTINGS))
-            data_access.upsert_settings(SETTINGS)
-            table.upsert.assert_called_once_with({"id": 1, **SETTINGS})
+            data_access.upsert_settings(USER, SETTINGS)
+            table.upsert.assert_called_once_with({**SETTINGS, "user_id": USER}, on_conflict="user_id")
+            self.assertEqual({call.args for call in mine.call_args_list}, {("user_id", USER)})
 
 
 class EndpointTest(unittest.TestCase):
@@ -456,98 +457,36 @@ class EndpointTest(unittest.TestCase):
         env = patch.dict(os.environ, DUMMY_ENV)
         env.start()
         self.addCleanup(env.stop)
-        fake = patch.object(main, "count_try", return_value=True)
-        self.count_try = fake.start()
+        fake = patch.object(main, "check_token", return_value=USER)
+        self.check_token = fake.start()
         self.addCleanup(fake.stop)
-        self.client = TestClient(main.app, headers={"X-Passcode": "test-pass", "Origin": ORIGIN})
+        self.client = TestClient(main.app, headers={"Authorization": "Bearer good", "Origin": ORIGIN})
 
     def check(self, response, status, detail):
         self.assertEqual((response.status_code, response.json()["detail"]), (status, detail))
         self.assertEqual(response.headers["access-control-allow-origin"], ORIGIN)
 
-    def test_passcode(self):
+    def test_login_needed(self):
         scale = {"food": RICE, "grams": 50}
         self.assertEqual(self.client.post("/foods/scale", json=scale).status_code, 200)
+        self.check_token.assert_called_once_with("good")
 
-        for route in main.app.routes:
-            if getattr(route, "dependant", None):
-                method = next(iter(route.methods))
-                with self.subTest(route.path):
-                    response = self.client.request(method, route.path, headers={"X-Passcode": "nope"})
-                    self.check(response, 401, "Wrong passcode")
+        self.check_token.return_value = None
+        for headers in ({}, {"Authorization": "Bearer nope"}):
+            self.check(self.client.get("/today", headers=headers), 401, "Log in again")
+        self.check_token.reset_mock()
+        for value in ("", "Bearer", "Bearer ", "good", "Basic good"):
+            with self.subTest(value):
+                self.check(self.client.get("/today", headers={"Authorization": value}), 401, "Log in again")
+        self.check_token.assert_not_called()
 
-        self.check(TestClient(main.app).get("/today", headers={"Origin": ORIGIN}), 401, "Wrong passcode")
-
-    def test_non_ascii_passcode(self):
-        response = self.client.get("/today", headers={"X-Passcode": "p\u00e9".encode("latin-1")})
-        self.check(response, 401, "Wrong passcode")
-
-    def test_wrong_passcode_limit(self):
-        def get(passcode, address="1.1.1.1", **headers):
-            headers = {"X-Passcode": passcode, "CF-Connecting-IP": address, **headers}
-            return self.client.get("/history?days=7", headers=headers)
-
-        with patch.object(main, "get_history", return_value=[]):
-            self.check(get(""), 401, "Wrong passcode")  # an empty passcode is not a try
-            self.count_try.assert_not_called()
-
-            for passcode in ("nope", "nope", "nope 2"):
-                self.check(get(passcode), 401, "Wrong passcode")
-            self.assertEqual(get("test-pass").status_code, 200)
-            calls = [call.args for call in self.count_try.call_args_list]
-            self.assertEqual([(address, *rest) for address, _, *rest in calls], [
-                *[("1.1.1.1", True, 20, 900)] * 3, ("1.1.1.1", False, 20, 900),
-            ])
-            # the same wrong passcode has the same digest, so the database counts it once
-            digests = [call[1] for call in calls]
-            self.assertEqual((digests[0], len(set(digests))), (digests[1], 3))
-            self.assertEqual(digests[0], hmac.new(b"dummy", b"nope", "sha256").hexdigest())
-
-            self.count_try.return_value = False
-            blocked = "Too many wrong passcode tries. Wait 15 minutes and try again"
-            for passcode in ("nope", "test-pass"):
-                self.check(get(passcode, **{"X-Forwarded-For": "3.3.3.3"}), 429, blocked)
-                self.assertEqual(self.count_try.call_args.args[0], "1.1.1.1")
-            self.check(get(""), 401, "Wrong passcode")
-
-    def test_wrong_passcode_address(self):
-        for address, group in (
-            ("2001:db8:1:2:3::4", "2001:db8:1:2::"),
-            ("2001:db8:1:2:ffff::1", "2001:db8:1:2::"),
-            ("2001:db8:1:3::1", "2001:db8:1:3::"),
-            ("::ffff:1.2.3.4", "1.2.3.4"),
-            ("1.2.3.4", "1.2.3.4"),
-            *((odd, odd) for odd in ("not an address", "1.2.3.4:80", "2001:db8::/64")),
-            ("fe80::1%eth0", "fe80::"),
-            (None, "testclient"),  # no Cloudflare in front
-        ):
-            with self.subTest(address):
-                headers = {"X-Passcode": "nope", **({"CF-Connecting-IP": address} if address else {})}
-                self.check(self.client.get("/today", headers=headers), 401, "Wrong passcode")
-                self.assertEqual(self.count_try.call_args.args[0], group)
-
-    def test_passcode_count_down(self):
-        self.count_try.side_effect = RuntimeError("db down test-pass")
-        for passcode in ("nope", "test-pass"):
-            out = io.StringIO()
-            with (
-                self.subTest(passcode),
-                patch.object(main, "get_today") as get_today,
-                redirect_stdout(out),
-            ):
-                response = self.client.get("/today", headers={"X-Passcode": passcode})
-                self.check(response, 503, "Could not check the passcode. Try again")
-                get_today.assert_not_called()
-            self.assertIn("RuntimeError db down [redacted]", out.getvalue())
-
-    def test_count_try_call(self):
-        for allowed in (True, False):
-            with patch.object(data_access, "db") as db:
-                db.rpc.return_value.execute.return_value.data = allowed
-                self.assertIs(data_access.count_try("1.1.1.1", "abc", True, 20, 900), allowed)
-            db.rpc.assert_called_once_with("count_try", {
-                "p_address": "1.1.1.1", "p_digest": "abc", "p_wrong": True, "p_max": 20, "p_seconds": 900,
-            })
+    def test_login_server_down(self):
+        self.check_token.side_effect = RuntimeError("down dummy-gemini")
+        out = io.StringIO()
+        with patch.object(main, "get_today") as get_today, redirect_stdout(out):
+            self.check(self.client.get("/today"), 503, "Could not check your login. Try again")
+        get_today.assert_not_called()
+        self.assertIn("RuntimeError down [redacted]", out.getvalue())
 
     def test_infinite_numbers(self):
         rice = '{"name": "rice", "grams": %s, "calories": %s, "protein": 1, "carbs": 1, "fats": 1}'
@@ -576,23 +515,11 @@ class EndpointTest(unittest.TestCase):
         too_big = {"food": {**RICE, "grams": 1}, "grams": 10000}  # 1300000 kcal
         self.check(self.client.post("/foods/scale", json=too_big), 400, detail)
 
-    def test_passcode_not_set(self):
-        for value in ("", None):
-            with self.subTest(value), patch.dict(os.environ):
-                del os.environ["DEMO_PASSCODE"]
-                if value is not None:
-                    os.environ["DEMO_PASSCODE"] = value
-                self.check(
-                    self.client.get("/today", headers={"X-Passcode": ""}),
-                    503,
-                    "DEMO_PASSCODE is not set on the server",
-                )
-
     @patch.object(main, "cleanup_photos", return_value=3)
     def test_cleanup(self, cleanup_photos):
         key = {"X-Cleanup-Key": "test-cleanup"}
         self.check(self.client.post("/cleanup"), 401, "Wrong cleanup key")
-        for wrong in ("nope", "test-pass", "p\u00e9".encode("latin-1")):
+        for wrong in ("nope", "p\u00e9".encode("latin-1")):
             with self.subTest(wrong):
                 response = self.client.post("/cleanup", headers={"X-Cleanup-Key": wrong})
                 self.check(response, 401, "Wrong cleanup key")
@@ -602,11 +529,10 @@ class EndpointTest(unittest.TestCase):
                 os.environ.update(value)
                 response = self.client.post("/cleanup", headers={"X-Cleanup-Key": ""})
                 self.check(response, 503, "CLEANUP_KEY is not set on the server")
-        no_passcode = TestClient(main.app).post("/cleanup", headers={**key, "Origin": ORIGIN})
-        self.check(no_passcode, 401, "Wrong passcode")
         cleanup_photos.assert_not_called()
 
-        response = self.client.post("/cleanup", headers=key)
+        # the daily job has no login
+        response = TestClient(main.app).post("/cleanup", headers=key)
         self.assertEqual((response.status_code, response.json()), (200, {"deleted": 3}))
 
         out = io.StringIO()
@@ -621,11 +547,11 @@ class EndpointTest(unittest.TestCase):
             headers={
                 "Origin": ORIGIN,
                 "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "x-passcode,content-type",
+                "Access-Control-Request-Headers": "authorization,content-type",
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertIn("x-passcode", response.headers["access-control-allow-headers"].lower())
+        self.assertIn("authorization", response.headers["access-control-allow-headers"].lower())
 
     def test_bad_current_foods(self):
         for foods in ("not json", '[{"name": "rice"}]'):
@@ -729,7 +655,7 @@ class EndpointTest(unittest.TestCase):
                     with self.subTest(path=path, days=days):
                         response = self.client.get(f"{path}?days={days}")
                         self.assertEqual((response.status_code, response.json()), (200, {key: []}))
-                        function.assert_called_with(days)
+                        function.assert_called_with(USER, days)
                 for query in ("", "?days=", "?days=8", "?days=x", "?days=7.5", "?days=-7"):
                     with self.subTest(path=path, query=query):
                         self.assertEqual(self.client.get(path + query).status_code, 422)
@@ -748,7 +674,7 @@ class EndpointTest(unittest.TestCase):
     def test_search_and_ai_failures(self):
         out = io.StringIO()
         with redirect_stdout(out):
-            with patch.object(main, "search_food", side_effect=ValueError("bad test-pass")):
+            with patch.object(main, "search_food", side_effect=ValueError("bad dummy-gemini")):
                 self.check(self.client.get("/foods/search?query=x"), 502, "Food search failed")
             with patch.object(main, "analyze_meal", side_effect=RuntimeError("AI down")):
                 self.check(self.client.post("/meals/analyze", data={"text": "x"}), 503, "AI is busy, try again")
@@ -763,7 +689,7 @@ class EndpointTest(unittest.TestCase):
 
                 row = {**MEAL, "photo_path": None, "price": None, "request_id": request_id}
                 items = row.pop("items")
-                db.rpc.assert_called_once_with("save_meal", {"p_meal": row, "p_items": items})
+                db.rpc.assert_called_once_with("save_meal", {"p_user_id": USER, "p_meal": row, "p_items": items})
                 db.table.assert_not_called()
 
     def test_bad_request_id(self):

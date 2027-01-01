@@ -36,5 +36,13 @@ Do one section at a time.
 - [x] Save, list, open, delete
 - [x] Screens
 
+## G. Accounts
+Plan: `docs/superpowers/specs/2027-01-01-accounts-design.md`. Ready to push.
+- [x] Login screens: Google, email + password, forgot password, log out
+- [x] Backup and SQL part 1
+- [ ] SQL part 2 (`backend/claim_data.sql`), after the push and the first sign-in
+- [x] Backend, daily limits, delete account, Privacy and Terms
+- [x] Tests with two accounts
+
 ## Later
-- Chat coach, voice input, accounts
+- Chat coach, voice input

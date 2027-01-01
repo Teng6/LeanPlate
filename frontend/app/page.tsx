@@ -2,8 +2,11 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { authReady, cleanAddress, linkAdvice, linkResult, supabase } from "./auth";
 import FoodsView, { useThumbs } from "./FoodsView";
+import LoginView, { AccountSection, LoginPage, NewPasswordView } from "./LoginView";
 import { PlanView, SavedPlanView, SavedPlansView, usePlan } from "./PlanView";
 import ProgressView from "./ProgressView";
 import SettingsView, { Form as SettingsForm } from "./SettingsView";
@@ -117,27 +120,6 @@ type MealPayload = ChatMessage & {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-const PASSCODE_KEY = "leanplate-passcode";
-let passcode = "";
-
-function getPasscode() {
-  try {
-    passcode ||= window.localStorage.getItem(PASSCODE_KEY) ?? "";
-  } catch {
-    // Storage is blocked: the passcode stays in memory until reload.
-  }
-  return passcode;
-}
-
-function storePasscode(value: string) {
-  passcode = value;
-  try {
-    window.localStorage.setItem(PASSCODE_KEY, value);
-  } catch {
-    // Storage is blocked: the passcode stays in memory until reload.
-  }
-}
-
 async function readResponse(response: Response | null, fallback: string) {
   const data = await response?.json().catch(() => null);
   if (response?.ok && data) return data;
@@ -184,7 +166,88 @@ function MealError({ text }: { text: string }) {
   return text && <p className="field-error" role="alert" ref={showError}>{text}</p>;
 }
 
-export default function Home() {
+type User = { id: string; email: string };
+
+export default function Page() {
+  const [user, setUser] = useState<User | null>(); // undefined until the saved login is read
+  const [offline, setOffline] = useState(false); // there is a saved login, but the login server cannot be reached
+  const [linkRead, setLinkRead] = useState(false);
+  const [linkError, setLinkError] = useState("");
+  const [recoveringId, setRecoveringId] = useState("");
+  const clearLinkError = useCallback(() => setLinkError(""), []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem("leanplate-passcode"); // from before there were accounts
+    } catch {
+      // Storage is blocked, so nothing was saved.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (linkRead) return; // This runs again after a visit to /privacy.
+    window.setTimeout(cleanAddress, 0);
+    void linkResult.then((result) => {
+      setRecoveringId(result.recoveringId);
+      setLinkError(result.error);
+      setLinkRead(true);
+    });
+  }, [linkRead]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    const { auth } = supabase;
+    const { data } = auth.onAuthStateChange((event, session) => {
+      if (event === "INITIAL_SESSION" && !session) {
+        // No login, or one that could not be renewed. Only the error tells which.
+        void auth.getSession().then(({ data, error }) => {
+          if (isAuthRetryableFetchError(error)) setOffline(true); // Keeps the user who is in the app.
+          else if (!data.session) setUser(null);
+        });
+        return;
+      }
+      setUser(session && { id: session.user.id, email: session.user.email ?? "" });
+      if (event === "SIGNED_OUT") {
+        setRecoveringId("");
+        // The next user starts at Home, not on this user's page.
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  if (!authReady) {
+    return (
+      <LoginPage title="Login is not set up">
+        <p role="alert">Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to the frontend settings, then start or deploy it again.</p>
+      </LoginPage>
+    );
+  }
+  if (linkRead && user === undefined && offline) {
+    return (
+      <LoginPage title="No connection">
+        <p role="alert">Could not reach the login server. You are still logged in. Check your internet and try again.</p>
+        <button className="save" type="button" onClick={() => window.location.reload()}>Try again</button>
+      </LoginPage>
+    );
+  }
+  if (!linkRead || user === undefined) return <main className="app-shell app-shell--text"><p className="view-note" role="status">Loading...</p></main>;
+  if (!user) return <LoginView firstError={linkError} clearFirstError={clearLinkError} />;
+  if (linkError) {
+    return (
+      <LoginPage title="The link did not work">
+        <p role="alert">{linkError.replace(linkAdvice, "")}</p>
+        <p>You are still logged in as {user.email}.</p>
+        <button className="save" type="button" onClick={clearLinkError}>Continue</button>
+      </LoginPage>
+    );
+  }
+  if (user.id === recoveringId) return <NewPasswordView userId={user.id} email={user.email} onDone={() => setRecoveringId("")} />;
+  // The key starts everything fresh for another user, so the last user's data is gone.
+  return <Home key={user.id} userId={user.id} email={user.email} />;
+}
+
+function Home({ userId, email }: { userId: string; email: string }) {
   const [view, setView] = useState<View>("home");
   const [planId, setPlanId] = useState(0);
   const [foods, setFoods] = useState<Food[]>([]);
@@ -232,14 +295,13 @@ export default function Home() {
   const [mealSlot, setMealSlot] = useState<string | null>(null);
   const [price, setPrice] = useState("");
   const [saving, setSaving] = useState(false);
-  const [passcodeDraft, setPasscodeDraft] = useState("");
-  const [passcodeError, setPasscodeError] = useState("");
-  const passcodeDialogRef = useRef<HTMLDialogElement>(null);
   const searchIdRef = useRef(0);
   const saveLock = useRef(false);
+  const mounted = useRef(false); // false after log out, when a late save must not move the next user's page
   // Made at a meal's first save try and kept until the next meal, so the server replaces an earlier try.
   // sent is what the last failed try sent. It is empty if nothing was sent.
-  const mealTry = useRef<{ id: string; eatenAt: string; sent: string } | null>(null);
+  // photo is the one that is uploaded already, so another try does not use up one more upload.
+  const mealTry = useRef<{ id: string; eatenAt: string; sent: string; photo?: { file: File; path: string } } | null>(null);
   const sameMealDialogRef = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const photoDialogRef = useRef<HTMLDialogElement>(null);
@@ -267,7 +329,11 @@ export default function Home() {
 
   // A body makes it a POST, unless a method is given. FormData is sent as is, anything else as JSON.
   const api = useCallback(async (path: string, fallback: string, body?: object, method = body ? "POST" : "GET") => {
-    const headers: Record<string, string> = { "X-Passcode": getPasscode() };
+    // Asked every time, because the library renews the token about every hour.
+    const session = (await supabase!.auth.getSession()).data.session;
+    // A request that started before another user logged in must not use their account.
+    if (session?.user.id !== userId) throw new Error("Could not check your login. Try again, or log in again.");
+    const headers: Record<string, string> = { Authorization: `Bearer ${session.access_token}` };
     const isForm = body instanceof FormData;
     if (body && !isForm) headers["Content-Type"] = "application/json";
     const response = await fetch(`${API_URL}${path}`, {
@@ -275,25 +341,8 @@ export default function Home() {
       headers,
       body: isForm ? body : body && JSON.stringify(body),
     }).catch(() => null);
-    const dialog = passcodeDialogRef.current;
-    if (headers["X-Passcode"] !== getPasscode()) {
-      // A newer passcode was entered while this request ran, so its answer says nothing about it.
-    } else if (response?.status === 401) {
-      setPasscodeError(headers["X-Passcode"] ? "Wrong passcode. Try again." : "");
-      if (!dialog?.open) dialog?.showModal();
-    } else if (response?.status === 429) {
-      // Too many wrong passcodes: an open dialog stays open and says so.
-      return readResponse(response, fallback).catch((cause: unknown) => {
-        setPasscodeError(errorText(cause, fallback));
-        throw cause;
-      });
-    } else if (response) {
-      dialog?.close();
-    } else {
-      setPasscodeError("Could not reach the server. Try again.");
-    }
     return readResponse(response, fallback);
-  }, []);
+  }, [userId]);
 
   const loadToday = useCallback(async () => {
     setTotalsLoading(true);
@@ -349,25 +398,6 @@ export default function Home() {
     setSettingsLoading(false);
   };
 
-  const submitPasscode = (event: FormEvent) => {
-    event.preventDefault();
-    const value = passcodeDraft.trim();
-    // Browsers refuse to send other characters in a header.
-    if (!/^[\x20-\x7e]+$/.test(value)) {
-      setPasscodeError("Wrong passcode. Try again.");
-      return;
-    }
-    storePasscode(value);
-    setPasscodeDraft("");
-    setPasscodeError("");
-    setError("");
-    setRowError("");
-    setSearchError("");
-    setProgressVersion((current) => current + 1);
-    void loadToday();
-    void loadSettings();
-  };
-
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadToday();
@@ -404,7 +434,6 @@ export default function Home() {
     const panel = addPanelRef.current;
     addCloseRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (passcodeDialogRef.current?.open) return;
       if (event.key === "Escape") {
         setAddSearchOpen(false);
         setReplaceIndex(null);
@@ -446,8 +475,12 @@ export default function Home() {
 
   // Next.js keeps this page, hidden, when a link opens /privacy or /terms. An open dialog would block that page.
   // Photo URLs are kept, so the photos still show after coming back.
-  useEffect(() => () => {
-    document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((dialog) => dialog.close());
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((dialog) => dialog.close());
+    };
   }, []);
 
   const openView = (next: View, id = 0) => {
@@ -470,7 +503,7 @@ export default function Home() {
     api,
     onStatus: setStatus,
     onSaved: (id) => {
-      if (viewFromUrl() === "plan") openView("saved-plan", id);
+      if (mounted.current && viewFromUrl() === "plan") openView("saved-plan", id);
     },
   });
 
@@ -754,11 +787,14 @@ export default function Home() {
     try {
       mealTry.current ??= { id: newId(), eatenAt: new Date().toISOString(), sent: "" };
       let photoPath: string | null = null;
-      if (confirmPhoto) {
+      if (confirmPhoto && mealTry.current.photo?.file === confirmPhoto) {
+        photoPath = mealTry.current.photo.path;
+      } else if (confirmPhoto) {
         const photoForm = new FormData();
         photoForm.append("photo", confirmPhoto);
         const photoData = await api("/photos", "Could not upload photo", photoForm);
-        photoPath = photoData.photo_path;
+        photoPath = photoData.photo_path as string;
+        mealTry.current.photo = { file: confirmPhoto, path: photoPath };
       }
       mealTry.current.sent = content;
       await api("/meals", "No reply from the server. Save again. It is safe: no duplicate is made", {
@@ -781,7 +817,7 @@ export default function Home() {
       messagePhotoUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       messagePhotoUrlsRef.current = [];
       // The user may have moved to another view while this saved.
-      if (viewFromUrl() === "chat") goBack();
+      if (mounted.current && viewFromUrl() === "chat") goBack();
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Could not save meal");
     } finally {
@@ -891,7 +927,10 @@ export default function Home() {
       )}
 
       {view === "settings" && (
-        <SettingsView api={api} data={settingsData} loading={settingsLoading} weighing={weighing} error={settingsError} edits={settingsEdits} setEdits={setSettingsEdits} saving={settingsSave.saving} saveError={settingsSave.error} onSaving={settingsSaving} onSaveFailed={settingsSaveFailed} onRetry={() => void loadSettings()} onSaved={settingsSaved} />
+        <>
+          <SettingsView api={api} data={settingsData} loading={settingsLoading} weighing={weighing} error={settingsError} edits={settingsEdits} setEdits={setSettingsEdits} saving={settingsSave.saving} saveError={settingsSave.error} onSaving={settingsSaving} onSaveFailed={settingsSaveFailed} onRetry={() => void loadSettings()} onSaved={settingsSaved} />
+          <AccountSection api={api} email={email} />
+        </>
       )}
       {view === "progress" && (
         <ProgressView
@@ -1091,6 +1130,21 @@ export default function Home() {
               </span>
             </label>
             <MealError text={priceInvalid || error} />
+            {confirmPhoto && (
+              <button
+                className="plain-button"
+                type="button"
+                onClick={() => {
+                  setConfirmPhoto(null);
+                  setResultPhotoUrl("");
+                  setResultPhotoName("");
+                  setError("");
+                }}
+                disabled={busy}
+              >
+                Remove photo
+              </button>
+            )}
             <button className="save" type="button" onClick={() => void confirmMeal()} disabled={busy || gramsDirty}>
               {saving ? "Saving..." : "Save meal"}
             </button>
@@ -1247,28 +1301,6 @@ export default function Home() {
           <button type="submit" onClick={() => void confirmMeal("same")}>Same meal, with changes</button>
           <button className="secondary" type="submit" onClick={() => void confirmMeal("different")}>A different meal</button>
           <button className="secondary" type="submit">Cancel</button>
-        </form>
-      </dialog>
-      <dialog ref={passcodeDialogRef} className="passcode-dialog" aria-labelledby="passcode-title">
-        <form onSubmit={submitPasscode}>
-          <h2 id="passcode-title">Enter passcode</h2>
-          <label htmlFor="passcode-input">Passcode</label>
-          <input
-            id="passcode-input"
-            type="password"
-            value={passcodeDraft}
-            onChange={(event) => setPasscodeDraft(event.target.value)}
-            autoComplete="current-password"
-            aria-invalid={Boolean(passcodeError)}
-            aria-describedby="passcode-error"
-            required
-          />
-          <p id="passcode-error" role="alert">{passcodeError}</p>
-          <button type="submit" disabled={totalsLoading}>{totalsLoading ? "Checking..." : "Continue"}</button>
-          <nav className="text-links" aria-label="Legal">
-            <Link className="text-link" href="/privacy">Privacy</Link>
-            <Link className="text-link" href="/terms">Terms</Link>
-          </nav>
         </form>
       </dialog>
     </main>
