@@ -153,7 +153,9 @@ One column, at most 560px wide, with 20px page padding (12px below 381px). Spaci
 
 **Foods** has one card per food, with Like and Dislike, Edit and Delete. Add food is in the header.
 
-**Settings** has one card for the profile, two cards for the daily and weekly targets, then Save settings.
+**Settings** has one card for the profile, two cards for the daily and weekly targets, then Save settings with Log out right under it. Below that, quietly: the email of the account and Delete my account. Labels are sentence case.
+
+**Account screens** (log in, sign up, forgot password, check your email, reset password) have no tab bar and no card around the form. “LeanPlate” is at the top (28px), then the title. Log in and sign up have a quiet 20px title, Continue with Google, an “or” line, then the form. The other screens have a 24px title and one line of help. Each password has an eye button to show it. New passwords are typed twice. “Check your email” is centered, with Resend email and Back to log in. Its words never tell if an email has an account. Privacy and Terms are at the bottom.
 
 A selected image previews at 56x56px above the text field. A small X at its top right removes it.
 
@@ -221,6 +223,8 @@ One row per food with a round checkbox, grams and price. A ticked row is Slate M
 ### Errors
 
 Errors are Danger text in the page, next to the button or field they belong to: above Save meal, in the food row, in the food card, or in the open panel. A new error in the meal chat or its search panel scrolls into view, so the composer does not hide it. Load, analysis and plan errors use Soft White or Slate Muted text with a Try again button. Away from chat, a failed meal save shows in a box above the composer or the tab bar.
+
+On the account screens, an error is a box with a Slate Muted border, a Signal Yellow icon and Soft White text. Two passwords that are not the same show Danger text under the second field. A button that is working shows a small spinner and says what it does, such as “Logging in...”.
 
 ### Charts
 

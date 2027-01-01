@@ -43,6 +43,7 @@ Plan: `docs/superpowers/specs/2027-01-01-accounts-design.md`. Live since 2027-01
 - [x] SQL part 2 (`backend/claim_data.sql`), run on 2027-01-01
 - [x] Backend, daily limits, delete account, Privacy and Terms
 - [x] Tests with two accounts
+- [x] New design: account screens and settings
 
 ## Later
 - Chat coach, voice input

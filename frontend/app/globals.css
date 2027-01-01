@@ -117,7 +117,53 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .app-shell--text h3 { margin-top: 8px; font-size: 16px; font-weight: 600; line-height: 22px; }
 .app-shell--text ul { display: flex; flex-direction: column; gap: 4px; padding-left: 20px; list-style: disc; }
 
-.account { margin-top: 24px; }
+/* Log in, sign up and passwords */
+.app-shell--login:has(.page-header) { padding-top: 32px; }
+.app-shell--login > .view { flex: 1; overflow-wrap: anywhere; }
+.app-shell--login .page-header { min-height: 0; }
+.app-shell--login .text-links { margin-top: auto; }
+.login-brand { font-size: 28px; font-weight: 700; line-height: 32px; letter-spacing: -.6px; }
+.login-heading { display: flex; flex-direction: column; gap: 4px; }
+.login-heading .page-header { margin-top: 12px; }
+.login-heading--quiet .page-header { margin-top: 0; }
+.login-heading--quiet h1 { color: var(--muted); font-size: 20px; line-height: 24px; letter-spacing: -.2px; }
+.secondary-button.google-button { min-height: 54px; }
+.google-button, .busy-button, .log-out { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.google-icon { fill: currentColor; stroke: none; }
+.login-or { display: flex; align-items: center; gap: 16px; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 16px; }
+.login-or::before, .login-or::after { height: 1px; flex: 1; background: var(--outline-variant); content: ""; }
+.login-form { display: flex; flex-direction: column; gap: 20px; }
+/* The link is 44px tall and fills the room between the two fields. */
+.password-heading { height: 16px; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+.password-heading .plain-button { margin-bottom: -8px; padding-top: 12px; font-size: 12px; line-height: 16px; }
+.price-input.password-input { gap: 4px; padding-right: 4px; }
+.password-input button { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 12px; background: transparent; padding: 0; }
+.password-input button:hover { color: var(--on-surface); }
+.password-input:focus-within:has(button:focus-visible) { outline: none; }
+.password-input input::-ms-reveal { display: none; }
+.login-form input:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px var(--container) inset;
+  -webkit-text-fill-color: var(--on-surface);
+  caret-color: var(--on-surface);
+}
+.login-error { display: flex; align-items: center; gap: 8px; border: 1px solid var(--muted); border-radius: 16px; background: var(--container); padding: 8px; text-align: left; }
+.login-error svg { color: var(--primary); }
+.login-error span { min-width: 0; }
+.busy-button[aria-busy="true"] { opacity: .8; cursor: wait; }
+.spinner { width: 16px; height: 16px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 9999px; animation: spin 1s linear infinite; }
+@keyframes spin { to { rotate: 1turn; } }
+.login-switch { margin: -12px 0; color: var(--muted); text-align: center; }
+.login-sent { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 12px; text-align: center; }
+.login-sent-icon { width: 64px; height: 64px; display: grid; place-items: center; align-self: center; border: 1px solid var(--outline-variant); border-radius: 9999px; background: var(--container); color: var(--primary); }
+.login-sent-icon svg { width: 32px; height: 32px; }
+.login-sent-text { color: var(--muted); font-size: 16px; line-height: 24px; }
+.login-sent p { text-wrap: pretty; }
+.login-sent p:empty { display: none; }
+
+.account { margin-top: 8px; text-align: center; }
+.secondary-button.log-out { min-height: 50px; color: var(--muted); }
+.log-out:hover { color: var(--on-surface); }
+.log-out + .view-note { margin-top: 16px; overflow-wrap: anywhere; }
 .plain-button.delete-account { color: var(--danger); }
 
 /* Buttons */
