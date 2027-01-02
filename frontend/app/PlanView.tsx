@@ -4,7 +4,7 @@ import {
   SettingsData, SwapIcon, ThreeChoices, Totals, errorText, formatCalories, mealSlots, newId, parseAmount, peso, priceError, slotName, useLoad, useModal,
 } from "./shared";
 
-type PlanItem = Totals & { day: number; meal_slot: string; dish: string; name: string; grams: number; price: number };
+export type PlanItem = Totals & { day: number; meal_slot: string; dish: string; name: string; grams: number; price: number };
 type Variety = "low" | "medium" | "high";
 type Inputs = { budget: number; slots: string[]; variety: Variety };
 type Reply = { items: PlanItem[]; locks: number[]; targets: Totals; price: number };
@@ -173,7 +173,7 @@ function PlanStatus({ plan, inForm = false }: { plan: Plan; inForm?: boolean }) 
 
 const estimateNote = "Prices you did not type in Foods are estimates.";
 
-function Week({ items, targets, budget, day, onDay, plan, onSwap }: {
+function Week({ items, targets, budget, day, onDay, plan, onSwap, onEat }: {
   items: PlanItem[];
   targets: Totals;
   budget: number;
@@ -181,6 +181,7 @@ function Week({ items, targets, budget, day, onDay, plan, onSwap }: {
   onDay: (day: number) => void;
   plan?: Plan;
   onSwap?: (name: string) => void;
+  onEat?: (meal: PlanItem[]) => void; // Only a saved plan has it.
 }) {
   const [chosenSlot, setChosenSlot] = useState("");
   const locks = plan?.draft?.locks ?? [];
@@ -241,6 +242,7 @@ function Week({ items, targets, budget, day, onDay, plan, onSwap }: {
               </li>
             ))}
           </ul>
+          {onEat && <button className="secondary-button" type="button" onClick={() => onEat(meal)}>I ate this</button>}
         </section>
       )}
       <section className="confirm-card" aria-label="Plan totals">
@@ -664,7 +666,13 @@ function ShoppingList({ planId, foods }: { planId: number; foods: SavedPlan["sho
   );
 }
 
-export function SavedPlanView({ api, id, reloadKey, onBack }: { api: Api; id: number; reloadKey: number; onBack: () => void }) {
+export function SavedPlanView({ api, id, reloadKey, onEat, onBack }: {
+  api: Api;
+  id: number;
+  reloadKey: number;
+  onEat: (meal: PlanItem[]) => void;
+  onBack: () => void;
+}) {
   const { data, ...load } = useLoad<SavedPlan>(api, `/meal-plans/${id}`, "Could not load the plan", reloadKey);
   const [showMeals, setShowMeals] = useState(false);
   const [day, setDay] = useState(1);
@@ -683,6 +691,7 @@ export function SavedPlanView({ api, id, reloadKey, onBack }: { api: Api; id: nu
           budget={plan.weekly_budget}
           day={day}
           onDay={setDay}
+          onEat={onEat}
           targets={{ calories: plan.daily_calories, protein: plan.daily_protein, carbs: plan.daily_carbs, fats: plan.daily_fats }}
         />
       ) : <ShoppingList planId={id} foods={data.shopping_list} />)}

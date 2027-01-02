@@ -129,7 +129,7 @@ function ThumbIcon({ down = false }: { down?: boolean }) {
   );
 }
 
-function EditIcon() {
+export function EditIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4 20v-4L16 4l4 4L8 20ZM13.5 6.5l4 4" />
@@ -137,7 +137,7 @@ function EditIcon() {
   );
 }
 
-function DeleteIcon() {
+export function DeleteIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4 7h16M9 7V4h6v3M6 7v13h12V7M10 11v5M14 11v5" />

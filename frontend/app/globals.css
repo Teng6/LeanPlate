@@ -565,6 +565,10 @@ dialog.add-food-panel:not([open]) { display: none; }
 .food-tools .thumb--liked[aria-pressed="true"] { background-color: var(--primary); color: var(--on-primary); }
 .food-tools .thumb--disliked[aria-pressed="true"] { background-color: var(--on-surface); color: var(--on-primary); }
 
+/* Past meals */
+.food-card h3 { font-size: 16px; font-weight: 600; line-height: 22px; }
+.meal-foods { color: var(--muted); overflow-wrap: anywhere; }
+
 /* Meal plan */
 .day-picker { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .day-picker button { min-height: 44px; border: 1px solid var(--outline-variant); border-radius: 12px; background: var(--container-high); color: var(--muted); padding: 0; font-size: 12px; font-weight: 600; }

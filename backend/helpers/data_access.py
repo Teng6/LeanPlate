@@ -113,6 +113,29 @@ def insert_meal(user_id, meal):
     return db.rpc("save_meal", {"p_user_id": user_id, "p_meal": row, "p_items": items}).execute().data
 
 
+def select_meal(user_id, meal_id):
+    rows = (
+        db.table("meals")
+        .select("id, eaten_at, photo_path, request_id")
+        .eq("id", meal_id)
+        .eq("user_id", user_id)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def update_meal_row(user_id, meal_id, changes):
+    rows = db.table("meals").update(changes).eq("id", meal_id).eq("user_id", user_id).execute().data
+    return rows[0] if rows else None
+
+
+def delete_meal_row(user_id, meal_id):
+    # the database deletes its food_items too
+    rows = db.table("meals").delete().eq("id", meal_id).eq("user_id", user_id).execute().data
+    return rows[0] if rows else None
+
+
 def select_settings(user_id):
     rows = (
         db.table("settings")

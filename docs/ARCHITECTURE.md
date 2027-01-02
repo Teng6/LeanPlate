@@ -97,6 +97,9 @@ The old table `wrong_tries` is not used any more.
 | POST /foods/scale | Food and grams. Returns new numbers. Over the limits: 400. |
 | POST /photos | Save the photo on confirm. |
 | POST /meals | Save the confirmed meal. `request_id` is optional. The same one again replaces the meal and returns its id. |
+| GET /meals?days=7 or 30 | Saved meals with their foods, newest first. Other `days` values: 422. |
+| PUT /meals/{id} | Change a saved meal. Keeps its date, and its photo if `photo_path` is empty. Not found: 404. |
+| DELETE /meals/{id} | Delete a saved meal. Not found: 404. |
 | GET /today | Today's totals. Meals dated after today are not counted. |
 
 ### Meal plan and foods
@@ -133,7 +136,7 @@ The old table `wrong_tries` is not used any more.
 `user_id` comes from `check_user` in `main.py`.
 
 ### Meal logging
-`analyze_meal(user_id, photo, text, current_foods)`, `search_food(user_id, query, hide_disliked)`, `scale_food(food, grams)`, `store_photo(user_id, photo)`, `save_meal(user_id, meal)`, `get_today(user_id)`
+`analyze_meal(user_id, photo, text, current_foods)`, `search_food(user_id, query, hide_disliked)`, `scale_food(food, grams)`, `store_photo(user_id, photo)`, `save_meal(user_id, meal)`, `list_meals(user_id, days)`, `update_meal(user_id, meal_id, meal)`, `delete_meal(user_id, meal_id)`, `get_today(user_id)`
 
 ### Meal planning
 `generate_plan(user_id, budget, slots, variety, mode, locks, last_plan)`, `keep_locks(new_plan, last_plan, locks, disliked)`, `arrange_days(items, locks)`, `swap_food(plan, locks, old_food, new_food, targets)`, `save_plan(user_id, plan)`, `list_plans(user_id)`, `get_plan(user_id, plan_id)`, `delete_plan(user_id, plan_id)`, `list_foods(user_id, hide_disliked)`, `remove_disliked(foods, saved)`, `add_food(user_id, food)`, `update_food(user_id, food_id, food)`, `delete_food(user_id, food_id)`
@@ -158,7 +161,7 @@ The old table `wrong_tries` is not used any more.
 | Web client | `search_web(query)` |
 | Food Numbers | `scale_food(food, grams)`, `add_up(items)`, `fit_to_targets(items, targets, locks)`, `make_shopping_list(items)` |
 | Targets | `calc_targets(settings)`, `average_weight(weights)` |
-| Data Access | `check_token(token)`, `delete_user(user_id)`, `count_use(user_id, kind, most)`, `upload_photo(user_id, photo)`, `select_user_photos(user_id)`, `select_unnamed_photos(user_id)`, `select_old_photos()`, `remove_photos(paths)`, `insert_meal(user_id, meal)`, `select_meals(user_id, days)`, `select_settings(user_id)`, `upsert_settings(user_id, settings)`, `select_weights(user_id, days)`, `insert_weight(user_id, weight_kg)`, `select_chat(user_id)`, `upsert_chat(user_id, messages)`, `select_foods(user_id)`, `insert_food(user_id, food)`, `update_food_row(user_id, food_id, changes)`, `delete_food_row(user_id, food_id)`, `insert_plan(user_id, plan)`, `select_plans(user_id)`, `select_plan(user_id, plan_id)`, `delete_plan_row(user_id, plan_id)` |
+| Data Access | `check_token(token)`, `delete_user(user_id)`, `count_use(user_id, kind, most)`, `upload_photo(user_id, photo)`, `select_user_photos(user_id)`, `select_unnamed_photos(user_id)`, `select_old_photos()`, `remove_photos(paths)`, `insert_meal(user_id, meal)`, `select_meals(user_id, days)`, `select_meal(user_id, meal_id)`, `update_meal_row(user_id, meal_id, changes)`, `delete_meal_row(user_id, meal_id)`, `select_settings(user_id)`, `upsert_settings(user_id, settings)`, `select_weights(user_id, days)`, `insert_weight(user_id, weight_kg)`, `select_chat(user_id)`, `upsert_chat(user_id, messages)`, `select_foods(user_id)`, `insert_food(user_id, food)`, `update_food_row(user_id, food_id, changes)`, `delete_food_row(user_id, food_id)`, `insert_plan(user_id, plan)`, `select_plans(user_id)`, `select_plan(user_id, plan_id)`, `delete_plan_row(user_id, plan_id)` |
 
 ## Tests
 - `test_accounts.py`: two users on a fake Supabase, every endpoint.

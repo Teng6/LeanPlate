@@ -94,7 +94,7 @@ class Query:
         if self.table in ITEM_TABLES:
             items, parent = ITEM_TABLES[self.table]
             row[items] = [
-                {key: value for key, value in item.items() if key not in ("id", parent)}
+                {key: value for key, value in item.items() if "(*)" in self.columns or key not in ("id", parent)}
                 for item in self.db.rows[items] if item[parent] == row["id"]
             ]
         names = re.sub(r"\(.*?\)", "", self.columns)
@@ -251,6 +251,56 @@ class AccountsTest(unittest.TestCase):
             days = ok(client.get(f"/history?days=7&user_id={A}"))["days"]
             self.assertEqual([day["calories"] for day in days], [0] * 6 + [calories])
 
+    def test_saved_meals(self):
+        eaten = datetime.now(data_access.PH_TIME).replace(hour=1, minute=0, second=0, microsecond=0)
+        photo, new_photo = (ok(self.a.post("/photos", files=PHOTO))["photo_path"] for _ in range(2))
+        egg = {**RICE, "name": "Egg"}
+        meal = {"name": "First", "eaten_at": eaten.isoformat(), "items": [RICE, egg], "photo_path": photo, "request_id": str(uuid4())}
+        first = ok(self.a.post("/meals", json=meal))["meal_id"]
+        later = {**meal, "name": "Later", "eaten_at": (eaten + timedelta(minutes=5)).isoformat(), "request_id": None, "price": 50}
+        second = ok(self.a.post("/meals", json=later))["meal_id"]
+        # from before the accounts: no request_id, and a photo name without the user id
+        next(row for row in self.db.rows["meals"] if row["id"] == second)["photo_path"] = "old.png"
+
+        rows = ok(self.a.get("/meals?days=7"))["meals"]
+        self.assertEqual([row["id"] for row in rows], [second, first])
+        self.assertEqual(set(rows[0]), {"id", "name", "meal_slot", "eaten_at", "price", "items"})
+        self.assertEqual(rows[1]["items"], [RICE, egg])
+
+        def saved(meal_id):
+            row = next(row for row in self.db.rows["meals"] if row["id"] == meal_id)
+            return {**row, "eaten_at": datetime.fromisoformat(row["eaten_at"])}
+
+        edit = {"name": "New", "eaten_at": "2020-01-01T00:00:00Z", "items": [egg], "meal_slot": "lunch", "price": 9, "request_id": str(uuid4())}
+        for meal_id, path in ((first, photo), (second, "old.png")):
+            before = saved(meal_id)
+            for body in (edit, {**edit, "photo_path": path}):
+                self.assertEqual(ok(self.a.put(f"/meals/{meal_id}", json=body)), {"meal_id": meal_id})
+            request_id = before["request_id"] or saved(meal_id)["request_id"]
+            self.assertTrue(request_id)
+            self.assertEqual(saved(meal_id), {**before, "name": "New", "meal_slot": "lunch", "price": 9, "request_id": request_id})
+        rows = ok(self.a.get("/meals?days=30"))["meals"]
+        self.assertEqual([(row["id"], row["items"]) for row in rows], [(second, [egg]), (first, [egg])])
+        self.assertEqual(len(self.db.rows["food_items"]), 2)
+
+        ok(self.a.put(f"/meals/{first}", json={**edit, "photo_path": new_photo}))
+        self.assertEqual(saved(first)["photo_path"], new_photo)
+        before = saved(first)
+        refused(self.a.put(f"/meals/{first}", json={**edit, "photo_path": "old.png"}), 400, "This photo is not yours. Add it again")
+        refused(self.b.put(f"/meals/{first}", json=edit), 404, "Meal not found")
+        refused(self.b.delete(f"/meals/{first}"), 404, "Meal not found")
+        for body in ({}, {**edit, "items": []}, {**edit, "price": -1}):
+            self.assertEqual(self.a.put(f"/meals/{first}", json=body).status_code, 422)
+        for days in ("", "?days=1", "?days=x"):
+            self.assertEqual(self.a.get(f"/meals{days}").status_code, 422)
+        self.assertEqual(saved(first), before)
+
+        self.assertEqual(ok(self.a.delete(f"/meals/{first}")), {"deleted": 1})
+        refused(self.a.delete(f"/meals/{first}"), 404, "Meal not found")
+        refused(self.a.put(f"/meals/{first}", json=edit), 404, "Meal not found")
+        self.assertEqual([row["id"] for row in ok(self.a.get("/meals?days=7"))["meals"]], [second])
+        self.assertEqual(ok(self.a.get("/today"))["calories"], 130)
+
     def test_plan_uses_own_goals_and_foods(self):
         seen = []
 
@@ -273,7 +323,7 @@ class AccountsTest(unittest.TestCase):
                 continue
             for method in route.methods:
                 seen.add((method, route.path))
-                path = route.path.replace("{food_id}", "1").replace("{plan_id}", "1")
+                path = route.path.replace("{food_id}", "1").replace("{plan_id}", "1").replace("{meal_id}", "1")
                 for client in (self.client(), self.client("nope")):
                     with self.subTest(path, method=method):
                         detail = "Wrong cleanup key" if path == "/cleanup" else "Log in again"

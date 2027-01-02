@@ -98,9 +98,22 @@ def cross_check(a, b, a_id, b_id, eaten_at, same_request_id=True):
         test.assertNotEqual(ok(other), first)
         return *first.values(), *other.json().values()
 
-    reuse("/meals", {**meal, "photo_path": photo})
+    mine, other = reuse("/meals", {**meal, "photo_path": photo})
     for client, calories in ((a, 130), (b, 260)):
         test.assertEqual(ok(client.get(f"/today?user_id={a_id}"))["calories"], calories)
+
+    # saved meals: list, change and delete only the user's own
+    edit = {**meal, "name": "Changed", "request_id": None, "user_id": a_id}
+    refused(b.put(f"/meals/{mine}", json=edit), 404, "Meal not found")
+    refused(b.delete(f"/meals/{mine}?user_id={a_id}"), 404, "Meal not found")
+    refused(b.put(f"/meals/{other}", json={**edit, "photo_path": photo}), 400, "This photo is not yours. Add it again")
+    test.assertEqual(ok(b.put(f"/meals/{other}", json={**edit, "items": [RICE] * 2})), {"meal_id": other})
+    for client, meal_id, name, count in ((a, mine, "Lunch", 1), (b, other, "Changed", 2)):
+        rows = ok(client.get(f"/meals?days=7&user_id={a_id}"))["meals"]
+        test.assertEqual([(row["id"], row["name"], row["items"]) for row in rows], [(meal_id, name, [RICE] * count)])
+    extra = ok(b.post("/meals", json={**meal, "request_id": str(uuid4())}))["meal_id"]
+    test.assertEqual(ok(b.delete(f"/meals/{extra}")), {"deleted": 1})
+    test.assertEqual([row["id"] for row in ok(b.get("/meals?days=7"))["meals"]], [other])
 
     plan, other = reuse("/meal-plans", {**PLAN, "request_id": str(uuid4())})
     for client, mine, foreign, count in ((a, plan, other, 1), (b, other, plan, 2)):

@@ -8,12 +8,13 @@ import { authReady, cleanAddress, linkAdvice, linkResult, supabase } from "./aut
 import CoachView, { useCoach } from "./CoachView";
 import Composer from "./Composer";
 import FoodsView, { useThumbs } from "./FoodsView";
+import MealsView, { SavedMeal, mealDay, mealTitle } from "./MealsView";
 import LoginView, { AccountSection, LoginPage, NewPasswordView } from "./LoginView";
 import { PlanView, SavedPlanView, SavedPlansView, usePlan } from "./PlanView";
 import ProgressView from "./ProgressView";
 import SettingsView, { Form as SettingsForm } from "./SettingsView";
 import {
-  BackButton, CalendarIcon, CameraIcon, CloseIcon, FoodResult, GoalsNotice, Macros, SearchBox, SearchIcon, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, newId, number, parseAmount, priceError, slotName,
+  BackButton, CalendarIcon, ConfirmDialog, CameraIcon, CloseIcon, FoodResult, GoalsNotice, Macros, SearchBox, SearchIcon, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, newId, number, parseAmount, priceError, slotName,
 } from "./shared";
 
 function SparkIcon() {
@@ -83,6 +84,7 @@ const viewTabs = {
   home: "home",
   chat: "home",
   coach: "home",
+  meals: "home",
   progress: "progress",
   plan: "plan",
   "saved-plans": "plan",
@@ -107,6 +109,9 @@ type ChatMessage = {
   photoUrl?: string;
   photoName?: string;
 };
+
+// A saved meal or a plan's meal, to open in the meal screen. saved is set only when that meal is edited.
+type MealDraft = { foods: Food[]; slot: string | null; price: number | null; saved?: SavedMeal };
 
 type MealPayload = ChatMessage & {
   photo: File | null;
@@ -290,6 +295,8 @@ function Home({ userId, email }: { userId: string; email: string }) {
   const [mealSlot, setMealSlot] = useState<string | null>(null);
   const [price, setPrice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState<SavedMeal | null>(null); // The saved meal that the foods on screen will replace.
+  const [replaceMeal, setReplaceMeal] = useState<{ run: () => void } | null>(null); // Waits for the answer to "replace your unsaved meal?"
   const searchIdRef = useRef(0);
   const saveLock = useRef(false);
   const mounted = useRef(false); // false after log out, when a late save must not move the next user's page
@@ -312,6 +319,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
       setView(viewFromUrl());
       setPlanId(planIdFromUrl());
       setEditIndex(null);
+      setReplaceMeal(null);
     };
     // Read the URL after hydration, so the first render matches the server.
     const timer = window.setTimeout(syncViewFromHistory, 0);
@@ -429,6 +437,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
     const panel = addPanelRef.current;
     addCloseRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return; // The question over this panel has its own keys.
       if (event.key === "Escape") {
         setAddSearchOpen(false);
         setReplaceIndex(null);
@@ -568,9 +577,63 @@ function Home({ userId, email }: { userId: string; email: string }) {
     setMealSlot(null);
     setEditIndex(null);
     setRemovedFood(null);
+    setEditing(null);
   };
 
-  const analyzeMeal = async (payload: MealPayload) => {
+  // Empties the meal screen.
+  const clearMeal = () => {
+    setFoods([]);
+    resetMeal();
+    setMessages([]);
+    setRetryPayload(null);
+    setAnalysisError("");
+    messagePhotoUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    messagePhotoUrlsRef.current = [];
+  };
+
+  const reloadMeals = () => {
+    setProgressVersion((current) => current + 1);
+    void loadToday();
+  };
+
+  // Empties the meal screen without a save. True if an earlier try was sent, so it may be saved after all.
+  const dropMeal = () => {
+    const sent = Boolean(mealTry.current?.sent);
+    clearMeal();
+    if (sent) reloadMeals();
+    return sent;
+  };
+
+  const mealBusy = () => {
+    if (busy) setStatus("Your open meal is still being checked or saved. Try again in a moment.");
+    return busy;
+  };
+
+  const putMeal = ({ foods, slot, price, saved }: MealDraft) => {
+    dropMeal();
+    setFoods(foods.map(({ name, grams, calories, protein, carbs, fats }) => normalizeFood({ name, grams, calories, protein, carbs, fats })));
+    setMealSlot(slot);
+    setPrice(price === null ? "" : String(price));
+    setEditing(saved ?? null);
+    openView("chat");
+    window.scrollTo(0, 0);
+    // The tapped button goes away, so give the focus to the title.
+    window.setTimeout(() => document.getElementById("page-title")?.focus({ preventScroll: true }), 0);
+  };
+
+  const openMeal = (draft: MealDraft) => {
+    if (mealBusy()) return;
+    if (foods.length || editing || retryPayload) setReplaceMeal({ run: () => putMeal(draft) });
+    else putMeal(draft);
+  };
+
+  const mealDeleted = (meal: SavedMeal) => {
+    if (editing?.id === meal.id) clearMeal(); // Its changes have no meal to go to.
+    setStatus("Meal deleted.");
+    reloadMeals();
+  };
+
+  const analyzeMeal = async (payload: MealPayload, current = foods) => {
     setLoading(true);
     setAnalyzing(true);
     setError("");
@@ -578,7 +641,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
     const form = new FormData();
     if (payload.text) form.append("text", payload.text);
     if (payload.photo) form.append("photo", payload.photo);
-    form.append("current_foods", JSON.stringify(foods));
+    form.append("current_foods", JSON.stringify(current));
     try {
       const data = await api("/meals/analyze", "Could not analyze this meal", form);
       if (!data.foods?.length) {
@@ -588,7 +651,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
       setFoods((data.foods as Food[]).map(normalizeFood));
       setEditIndex(null);
       setRemovedFood(null);
-      if (!foods.length) resetMeal();
+      if (!current.length && !editing) resetMeal();
       if (payload.photo) {
         setConfirmPhoto(payload.photo);
         setResultPhotoUrl(payload.photoUrl ?? "");
@@ -606,7 +669,19 @@ function Home({ userId, email }: { userId: string; email: string }) {
 
   const canSend = Boolean(text.trim() || photo || foods.length) && !busy && !gramsDirty;
 
+  // An edit is only changed on its own screen. From Home, a message is a new meal.
   const send = () => {
+    if (view === "home" && editing && (text.trim() || photo)) {
+      setReplaceMeal({
+        run: () => {
+          dropMeal();
+          sendMeal([]);
+        },
+      });
+    } else sendMeal(foods);
+  };
+
+  const sendMeal = (current: Food[]) => {
     const sentPhotoUrl = photo ? URL.createObjectURL(photo) : "";
     if (sentPhotoUrl) messagePhotoUrlsRef.current.push(sentPhotoUrl);
     const payload: MealPayload = {
@@ -646,7 +721,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
       photoUrlRef.current = "";
     }
     if (fileInput.current) fileInput.current.value = "";
-    void analyzeMeal(payload);
+    void analyzeMeal(payload, current);
   };
 
   const openGrams = (index: number) => {
@@ -713,7 +788,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
     }
   };
 
-  const addFood = async () => {
+  const addFood = async (newMeal = false) => {
     if (!addCandidate) return;
     const grams = Number(addGrams);
     const invalid = gramsError(grams);
@@ -721,12 +796,17 @@ function Home({ userId, email }: { userId: string; email: string }) {
       setSearchError(invalid);
       return;
     }
+    if (view === "home" && editing && !newMeal) {
+      setReplaceMeal({ run: () => void addFood(true) });
+      return;
+    }
     setLoading(true);
     setSearchError("");
     try {
       const data = await api("/foods/scale", "Could not add food", { food: addCandidate, grams });
       if (replaceIndex === null) {
-        if (!foods.length) resetMeal();
+        if (newMeal) dropMeal();
+        else if (!foods.length && !editing) resetMeal();
         setFoods((current) => [...current, normalizeFood(data as Food)]);
       } else {
         const target = foods[replaceIndex];
@@ -773,7 +853,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
     }
     const photoFile = confirmPhoto && [confirmPhoto.name, confirmPhoto.size, confirmPhoto.lastModified];
     const content = JSON.stringify([foods, mealSlot, mealPrice, photoFile]);
-    if (!answer && mealTry.current?.sent && mealTry.current.sent !== content) {
+    if (!editing && !answer && mealTry.current?.sent && mealTry.current.sent !== content) {
       sameMealDialogRef.current?.showModal();
       return;
     }
@@ -794,25 +874,19 @@ function Home({ userId, email }: { userId: string; email: string }) {
         mealTry.current.photo = { file: confirmPhoto, path: photoPath };
       }
       mealTry.current.sent = content;
-      await api("/meals", "No reply from the server. Save again. It is safe: no duplicate is made", {
+      await api(editing ? `/meals/${editing.id}` : "/meals", "No reply from the server. Save again. It is safe: no duplicate is made", {
         request_id: mealTry.current.id,
         name: foods.map((food) => food.name).join(", "),
         meal_slot: mealSlot,
-        eaten_at: mealTry.current.eatenAt,
+        eaten_at: editing?.eaten_at ?? mealTry.current.eatenAt,
         photo_path: photoPath,
         price: mealPrice,
         items: foods,
-      });
+      }, editing ? "PUT" : "POST");
       setProgressVersion((current) => current + 1);
       await loadToday();
-      setStatus("Meal saved.");
-      setFoods([]);
-      resetMeal();
-      setMessages([]);
-      setRetryPayload(null);
-      setAnalysisError("");
-      messagePhotoUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
-      messagePhotoUrlsRef.current = [];
+      setStatus(editing ? "Changes saved." : "Meal saved.");
+      clearMeal();
       // The user may have moved to another view while this saved.
       if (mounted.current && viewFromUrl() === "chat") goBack();
     } catch (cause: unknown) {
@@ -840,7 +914,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
   const caloriePercent = goals ? (number(totals.calories) / goals.calories) * 100 : 0;
   const mealMessage = error && foods.length > 0 && (
     <>
-      <span role="alert">Meal not saved. {error}</span>
+      <span role="alert">{editing ? "Changes" : "Meal"} not saved. {error}</span>
       <button
         type="button"
         aria-label="Close message"
@@ -853,6 +927,25 @@ function Home({ userId, email }: { userId: string; email: string }) {
         <CloseIcon />
       </button>
     </>
+  );
+  const mealResume = (foods.length > 0 || analyzing || editing) && (
+    <button className="resume" type="button" onClick={() => openView("chat")}>
+      <strong>{analyzing ? "Checking your meal…" : editing ? "Your changes are not saved yet" : "Your meal is not saved yet"}</strong>
+      <span>Open</span>
+    </button>
+  );
+  const cancelEdit = editing && (
+    <button
+      className="secondary-button"
+      type="button"
+      onClick={() => {
+        if (dropMeal()) setStatus("The last save may have worked. Check the meal here.");
+        goBack();
+      }}
+      disabled={busy}
+    >
+      Cancel changes
+    </button>
   );
   return (
     <main className={`app-shell${hasComposer ? "" : " app-shell--page"}`}>
@@ -904,27 +997,39 @@ function Home({ userId, email }: { userId: string; email: string }) {
               </article>
             </div>
           </section>
-          {(foods.length > 0 || analyzing) && (
-            <button className="resume" type="button" onClick={() => openView("chat")}>
-              <strong>{analyzing ? "Checking your meal…" : "Your meal is not saved yet"}</strong>
-              <span>Open</span>
-            </button>
-          )}
+          {mealResume}
           {(plan.draft || planWorking) && (
             <button className="resume" type="button" onClick={() => openView("plan")}>
               <strong>{planWorking ? "Making your plan..." : "Your plan is not saved yet"}</strong>
               <span>Open</span>
             </button>
           )}
+          <button className="resume" type="button" onClick={() => openView("meals")}>
+            <strong>Past meals</strong>
+            <span>Fix or log again</span>
+          </button>
         </header>
       )}
       {view === "chat" && (
         <header className="page-header page-header--sub">
           <BackButton label="Back" onClick={goBack} />
-          <h1>{foods.length > 0 || analyzing ? "Meal result" : "Meal chat"}</h1>
+          <h1 id="page-title" tabIndex={-1}>{editing ? "Edit meal" : foods.length > 0 || analyzing ? "Meal result" : "Meal chat"}</h1>
         </header>
       )}
 
+      {view === "meals" && (
+        <MealsView
+          api={api}
+          reloadKey={progressVersion}
+          resume={mealResume}
+          isBusy={mealBusy}
+          onEdit={(meal) => openMeal({ foods: meal.items, slot: meal.meal_slot, price: meal.price, saved: meal })}
+          onLogAgain={(meal) => openMeal({ foods: meal.items, slot: meal.meal_slot, price: meal.price })}
+          onDeleted={mealDeleted}
+          onDeleteFailed={reloadMeals}
+          onBack={goBack}
+        />
+      )}
       {view === "coach" && <CoachView coach={coach} onBack={goBack} />}
       {view === "settings" && (
         <>
@@ -972,6 +1077,11 @@ function Home({ userId, email }: { userId: string; email: string }) {
           api={api}
           id={planId}
           reloadKey={progressVersion}
+          onEat={(meal) => openMeal({
+            foods: meal,
+            slot: meal[0].meal_slot,
+            price: Math.round(meal.reduce((sum, item) => sum + item.price, 0) * 100) / 100,
+          })}
           onBack={goBack}
         />
       )}
@@ -1045,6 +1155,20 @@ function Home({ userId, email }: { userId: string; email: string }) {
                 Try again
               </button>
             </div>
+          )}
+
+          {editing && !analyzing && (
+            <p className="view-note">
+              {mealTitle(editing)} of {mealDay(editing)}. {foods.length ? !error && "Nothing changes until you save." : "No foods left. Add one, or cancel. To remove the whole meal, delete it in Past meals."}
+            </p>
+          )}
+          {editing && !foods.length && !analyzing && (
+            <>
+              <button className="add-food-button" type="button" onClick={() => openSearch(null)} disabled={busy}>
+                <span aria-hidden="true">+</span> Add food
+              </button>
+              {cancelEdit}
+            </>
           )}
 
           {foods.length > 0 && !analyzing && (
@@ -1151,8 +1275,9 @@ function Home({ userId, email }: { userId: string; email: string }) {
               </button>
             )}
             <button className="save" type="button" onClick={() => void confirmMeal()} disabled={busy || gramsDirty}>
-              {saving ? "Saving..." : "Save meal"}
+              {saving ? "Saving..." : editing ? "Save changes" : "Save meal"}
             </button>
+            {cancelEdit}
           </div>
             </>
           )}
@@ -1198,7 +1323,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
                 <input type="number" min="1" value={addGrams} onChange={(event) => setAddGrams(event.target.value)} aria-label="Grams" />
                 <span>grams</span>
               </label>
-              <button className="save" type="button" onClick={addFood} disabled={loading}>
+              <button className="save" type="button" onClick={() => void addFood()} disabled={loading}>
                 {replaceIndex === null ? "Add food" : "Replace food"}
               </button>
             </div>
@@ -1292,6 +1417,15 @@ function Home({ userId, email }: { userId: string; email: string }) {
           <button className="secondary" type="submit">Cancel</button>
         </form>
       </dialog>
+      {replaceMeal && (
+        <ConfirmDialog
+          title="Replace your unsaved meal?"
+          text={editing ? "Your changes to a saved meal are not saved. They will be lost." : "The meal you have open is not saved. It will be lost."}
+          action="Replace it"
+          onConfirm={replaceMeal.run}
+          onClose={() => setReplaceMeal(null)}
+        />
+      )}
       <dialog ref={sameMealDialogRef} className="passcode-dialog" aria-labelledby="same-meal-title" aria-describedby="same-meal-text">
         <form method="dialog">
           <h2 id="same-meal-title">Is this the same meal?</h2>

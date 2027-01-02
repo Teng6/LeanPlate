@@ -587,6 +587,9 @@ class EndpointTest(unittest.TestCase):
             ("GET", "/settings", None, "get_settings", "Could not load your settings"),
             ("PUT", "/settings", SETTINGS, "save_settings", "Could not save your settings"),
             ("GET", "/history?days=7", None, "get_history", "Could not load your history"),
+            ("GET", "/meals?days=7", None, "list_meals", "Could not load your meals"),
+            ("PUT", "/meals/1", MEAL, "update_meal", "Could not save the meal"),
+            ("DELETE", "/meals/1", None, "delete_meal", "Could not delete the meal"),
             ("GET", "/weights?days=7", None, "get_weights", "Could not load your weigh-ins"),
             ("POST", "/weights", {"weight_kg": 80}, "add_weight", "Could not save your weigh-in"),
         ):

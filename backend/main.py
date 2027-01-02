@@ -11,7 +11,17 @@ from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, TypeA
 from features.account import delete_account
 from features.cleanup import check_cleanup_key, cleanup_photos
 from features.coach import ask_coach
-from features.meal_logging import analyze_meal, get_today, save_meal, scale_food, search_food, store_photo
+from features.meal_logging import (
+    analyze_meal,
+    delete_meal,
+    get_today,
+    list_meals,
+    save_meal,
+    scale_food,
+    search_food,
+    store_photo,
+    update_meal,
+)
 from features.meal_planning import (
     add_food,
     delete_food,
@@ -176,6 +186,25 @@ def photos(user_id: UserId, photo: UploadFile):
 def meals(user_id: UserId, meal: Meal):
     with clear_error(502, "Could not save the meal"):
         return {"meal_id": save_meal(user_id, meal)}
+
+
+@app.get("/meals")
+def saved_meals(user_id: UserId, days: Days):
+    with clear_error(502, "Could not load your meals"):
+        return {"meals": list_meals(user_id, days)}
+
+
+@app.put("/meals/{meal_id}")
+def change_meal(user_id: UserId, meal_id: int, meal: Meal):
+    with clear_error(502, "Could not save the meal"):
+        return {"meal_id": update_meal(user_id, meal_id, meal)}
+
+
+@app.delete("/meals/{meal_id}")
+def remove_meal(user_id: UserId, meal_id: int):
+    with clear_error(502, "Could not delete the meal"):
+        delete_meal(user_id, meal_id)
+        return {"deleted": 1}
 
 
 @app.post("/meal-plans/generate")

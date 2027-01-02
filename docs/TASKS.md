@@ -59,3 +59,14 @@ Plan: `docs/superpowers/specs/2027-01-01-accounts-design.md`. Live since 2027-01
 ## J. New chat design
 - [x] Two-row chat box in the meal chat and the coach chat
 - [x] Loading screens: meal check and coach reply
+
+## K. Saved meals
+Plan: `docs/superpowers/specs/2027-01-02-saved-meals-design.md`
+- [x] Backend: GET /meals, PUT and DELETE /meals/{id}, tests
+- [x] Screen: past meals, edit, delete
+- [x] Log a meal again
+- [x] "I ate this" in a saved plan
+- [x] Add to home screen
+
+## L. Photo accuracy (you)
+- [ ] Take photos of 10 to 20 real Filipino meals and write down what the app gets wrong
