@@ -11,17 +11,17 @@ export default function TermsPage() {
         <Link className="text-link" href="/">Back to app</Link>
       </header>
       <div className="view">
-        <p className="view-note">Last updated: January 1, 2027</p>
+        <p className="view-note">Last updated: January 2, 2027</p>
 
         <section className="view-section">
           <h2>What LeanPlate does</h2>
-          <p>LeanPlate logs meals from a photo or text. It shows calories and protein, daily targets from your settings, your progress, and meal plans.</p>
+          <p>LeanPlate logs meals from a photo or text. It shows calories and protein, daily targets from your settings, your progress, and meal plans. It also has a chat coach that answers questions about your food and progress.</p>
           <p>It is a demo. It may change, be slow, stop working, or lose data.</p>
         </section>
 
         <section className="view-section">
           <h2>Check the numbers</h2>
-          <p>The AI can be wrong. Check the foods and grams before you save. Nutrition numbers and prices are estimates.</p>
+          <p>The AI can be wrong. Check the foods and grams before you save. The coach can be wrong too, so check what it says. Nutrition numbers and prices are estimates.</p>
           <p><strong>Do not rely on LeanPlate for allergies.</strong></p>
         </section>
 
@@ -50,7 +50,7 @@ export default function TermsPage() {
 
         <section className="view-section">
           <h2>Daily limits</h2>
-          <p>AI requests, photo uploads and food searches have a limit for each user and day. The app tells you when you reach one. The limits start again at midnight, Philippine time.</p>
+          <p>AI requests, photo uploads, food searches and coach messages have a limit for each user and day. The app tells you when you reach one. The limits start again at midnight, Philippine time.</p>
         </section>
 
         <section className="view-section">

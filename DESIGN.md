@@ -133,13 +133,15 @@ Numbers in totals and macro values use tabular numerals.
 
 One column, at most 560px wide, with 20px page padding (12px below 381px). Spacing follows 4/8/12/16/24/32px steps, with 24px between cards. The whole page scrolls. There are no inner scroll areas.
 
-**Tab bar.** Every view has a fixed bar at the bottom: Home, Progress, Plan, Foods, Settings. The current tab is Signal Yellow. Chat counts as Home. Saved plans and a saved plan count as Plan. Pages keep space at the bottom, so the bar and the composer never cover the end.
+**Tab bar.** Every view except Coach has a fixed bar at the bottom: Home, Progress, Plan, Foods, Settings. The current tab is Signal Yellow. Chat counts as Home. Saved plans and a saved plan count as Plan. Pages keep space at the bottom, so the bar and the composer never cover the end.
 
-**Headers.** A tab page has its title on the left and one action on the right. Pages below a tab (chat, saved plans, a saved plan) also have a back arrow. Opening a page moves the focus to its title. Chat and Home do not move it. Changes in Settings that are not saved stay until the app is reloaded. Every view works with the browser or phone Back button.
+**Headers.** A tab page has its title on the left and one action on the right. Pages below a tab (chat, coach, saved plans, a saved plan) also have a back arrow. Opening a page moves the focus to its title. Chat and Home do not move it. Changes in Settings that are not saved stay until the app is reloaded. Every view works with the browser or phone Back button.
 
-**Home** shows today's calories and macros, then “Log your next Filipino meal” with Upload meal photo (on phones it asks: take or choose a photo) and Search food, then the composer. A meal or plan that is not saved yet shows as a row with “Open”.
+**Home** has a small Coach button with a spark icon at the right of its header. It shows today's calories and macros, then “Log your next Filipino meal” with Upload meal photo (on phones it asks: take or choose a photo) and Search food, then the composer. A meal or plan that is not saved yet shows as a row with “Open”.
 
 **Chat** shows the sent message, then loading, an error, or the meal result. The title is “Meal result” once there is one. The result shows the photo, the meal card, the meal slot, the price and Save meal. Sending opens chat at once, with a pulsing skeleton and “Checking your plate...”. Try again sends the same text and photo without a second message. After a failed save the user can save again without making a duplicate. If the meal changed since that try, a dialog asks if it is the same meal (replaces the try) or a different meal (saved as well).
+
+**Coach** opens on “Ask about your food” with three questions that send at once. In the chat, user messages are Signal Yellow with Signal Ink text on the right, and replies are Graphite on the left. Waiting shows “Coach is thinking...”. An error has Try again, which sends the same message without a second bubble. At the daily limit a card says to come back tomorrow, and the composer is off until Coach is opened again. There is no tab bar: the composer is at the bottom, with “The coach can be wrong. Check important things.” below it. The chat is kept while the user visits other views, but not after a reload.
 
 **Search food** is a full-screen panel: search box, the selected food with its grams and Add food, then the results per 100 g. The selected numbers follow the typed grams.
 
@@ -232,7 +234,7 @@ Charts are plain HTML and SVG. Calories: yellow bars and a dashed target line, w
 
 ### Fixed Chat Composer
 
-Graphite High with a 24px radius, a thin Outline border and a round Signal Yellow send button. It sits 12px above the tab bar, on Home and in chat only.
+Graphite High with a 24px radius, a thin Outline border and a round Signal Yellow send button. It sits 12px above the tab bar, on Home and in chat only. Coach has its own at the bottom of the screen.
 
 ## Do's and Don'ts
 

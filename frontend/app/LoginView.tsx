@@ -373,7 +373,7 @@ export function AccountSection({ api, email }: { api: Api; email: string }) {
       {deleting && (
         <ConfirmDialog
           title="Delete your account?"
-          text={`This deletes the account ${email} and all its data: meals, photos, weigh-ins, foods, meal plans and settings. You cannot undo this.`}
+          text={`This deletes the account ${email} and all its data: meals, photos, weigh-ins, foods, meal plans, settings and coach chat. You cannot undo this.`}
           action="Delete everything"
           onConfirm={deleteAccount}
           onClose={() => setDeleting(false)}

@@ -224,7 +224,10 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 
 /* Home */
 .totals { display: flex; flex-direction: column; gap: 24px; }
-.totals-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.totals-heading { display: flex; align-items: baseline; gap: 8px; }
+/* The margins keep its 44px tap area from making the header taller. */
+.coach-button { margin: -10px 0 -10px auto; color: var(--on-surface); }
+.coach-button svg { color: var(--primary); }
 .totals-brand { font-size: 20px; font-weight: 700; line-height: 24px; letter-spacing: -.5px; }
 .totals-date, .confirm-label, .macro-summary article > span { color: var(--muted); font-size: 12px; font-weight: 600; line-height: 16px; letter-spacing: .4px; }
 .totals-summary { display: flex; flex-direction: column; gap: 16px; }
@@ -484,6 +487,27 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .meal-photo { height: 192px; overflow: hidden; border: 1px solid var(--outline-variant); border-radius: 24px; background: var(--container); }
 .meal-photo img { width: 100%; height: 100%; display: block; object-fit: cover; }
 
+/* Coach. There is no tab bar, so the composer is at the bottom, with a note below it. */
+:root:has(.coach-bar) { --composer: calc(102px + env(safe-area-inset-bottom)); }
+.app-shell:has(.coach-bar ~ .error) { padding-bottom: calc(var(--composer) + 120px); }
+html:has(.coach-bar ~ .error) { scroll-padding-bottom: calc(var(--composer) + 112px); }
+.coach-start { display: flex; flex-direction: column; gap: 8px; margin: auto 0; }
+.coach-start h2 { font-size: 24px; font-weight: 700; line-height: 28px; letter-spacing: -.4px; }
+.coach-start .view-note { margin-bottom: 16px; }
+.coach-start svg { width: 18px; height: 18px; rotate: 90deg; color: var(--primary); }
+.coach-chat > * { scroll-margin-top: 16px; }
+.coach-chat .message { border-radius: 16px 16px 4px 16px; padding: 8px 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.message--user { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
+.coach-chat .message--coach { align-self: flex-start; border-color: var(--outline-variant); border-radius: 16px 16px 16px 4px; background: var(--container); }
+.coach-thinking { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.coach-thinking::before { width: 8px; height: 8px; border-radius: 9999px; background: var(--primary); animation: meal-pulse 1.4s ease-in-out infinite; content: ""; }
+.coach-limit { display: flex; gap: 16px; border: 1px solid var(--outline-variant); border-radius: 24px; background: var(--container); padding: 16px; }
+.coach-limit svg { color: var(--primary); }
+.coach-bar { position: fixed; z-index: 50; right: 0; bottom: 0; left: 0; background: var(--surface); padding: 8px 20px calc(12px + env(safe-area-inset-bottom)); }
+.coach-bar .bottom-input-bar { position: static; }
+.coach-bar input:disabled { cursor: not-allowed; opacity: .48; }
+.coach-bar > p { margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 16px; text-align: center; }
+
 /* Cards and food numbers */
 .meal-card, .confirm-card, .food-card, .food-selected { min-width: 0; border: 1px solid var(--outline-variant); border-radius: 24px; background: var(--container); padding: 16px; }
 .meal-card { display: flex; flex-direction: column; }
@@ -714,6 +738,7 @@ dialog.add-food-panel:not([open]) { display: none; }
 @media (max-width: 380px) {
   .app-shell { padding-right: 12px; padding-left: 12px; }
   .bottom-input-bar { right: 8px; left: 8px; }
+  .coach-bar { padding-right: 8px; padding-left: 8px; }
   .add-food-panel { padding-right: 12px; padding-left: 12px; }
   .macro-summary article { padding: 12px 8px; }
   .macro-summary strong { font-size: 24px; }

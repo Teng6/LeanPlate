@@ -5,13 +5,14 @@ import Link from "next/link";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { authReady, cleanAddress, linkAdvice, linkResult, supabase } from "./auth";
+import CoachView, { useCoach } from "./CoachView";
 import FoodsView, { useThumbs } from "./FoodsView";
 import LoginView, { AccountSection, LoginPage, NewPasswordView } from "./LoginView";
 import { PlanView, SavedPlanView, SavedPlansView, usePlan } from "./PlanView";
 import ProgressView from "./ProgressView";
 import SettingsView, { Form as SettingsForm } from "./SettingsView";
 import {
-  BackButton, CalendarIcon, CloseIcon, FoodResult, GoalsNotice, Macros, SearchBox, SearchIcon, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, newId, number, parseAmount, priceError, slotName,
+  ArrowUpIcon, BackButton, CalendarIcon, CloseIcon, FoodResult, GoalsNotice, Macros, SearchBox, SearchIcon, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, newId, number, parseAmount, priceError, slotName,
 } from "./shared";
 
 function CameraIcon() {
@@ -23,10 +24,10 @@ function CameraIcon() {
   );
 }
 
-function ArrowUpIcon() {
+function SparkIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
+      <path d="m10 5 2 5 5 2-5 2-2 5-2-5-5-2 5-2ZM19 3v4M17 5h4" />
     </svg>
   );
 }
@@ -89,6 +90,7 @@ type Food = {
 const viewTabs = {
   home: "home",
   chat: "home",
+  coach: "home",
   progress: "progress",
   plan: "plan",
   "saved-plans": "plan",
@@ -123,9 +125,10 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 async function readResponse(response: Response | null, fallback: string) {
   const data = await response?.json().catch(() => null);
   if (response?.ok && data) return data;
+  const cause = response?.status; // The coach needs it to know a daily limit (429).
   // A 422 has a list as detail. The server got the request and refused it.
-  if (Array.isArray(data?.detail)) throw new Error("The server did not accept these values. Check them and try again");
-  throw new Error((typeof data?.detail === "string" && data.detail) || fallback);
+  if (Array.isArray(data?.detail)) throw new Error("The server did not accept these values. Check them and try again", { cause });
+  throw new Error((typeof data?.detail === "string" && data.detail) || fallback, { cause });
 }
 
 function viewFromUrl(): View {
@@ -507,6 +510,8 @@ function Home({ userId, email }: { userId: string; email: string }) {
     },
   });
 
+  const coach = useCoach(api, view === "coach");
+
   const thumbQueue = useThumbs(api, setStatus);
 
   const goBack = () => {
@@ -836,6 +841,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
     { calories: 0, protein: 0, carbs: 0, fats: 0 },
   );
   const mealView = view === "home" || view === "chat";
+  const hasComposer = mealView || view === "coach";
   const goals = settingsError ? null : settingsData?.daily;
   const planWorking = plan.working === "make" || plan.working === "remake";
   const addRatio = gramsError(Number(addGrams)) ? 0 : Number(addGrams) / 100;
@@ -857,12 +863,13 @@ function Home({ userId, email }: { userId: string; email: string }) {
     </>
   );
   return (
-    <main className={`app-shell${mealView ? "" : " app-shell--page"}`}>
+    <main className={`app-shell${hasComposer ? "" : " app-shell--page"}`}>
       {view === "home" && (
         <header className="totals">
           <div className="totals-heading">
             <span className="totals-brand">LeanPlate</span>
             <time className="totals-date" dateTime={todayDateTime}>{todayLabel}</time>
+            <button className="pill coach-button" type="button" onClick={() => openView("coach")}><SparkIcon />Coach</button>
           </div>
           <section aria-label="Today's nutrition summary" className="totals-summary">
             <article className="calorie-summary" aria-busy={totalsLoading}>
@@ -926,6 +933,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
         </header>
       )}
 
+      {view === "coach" && <CoachView coach={coach} onBack={goBack} />}
       {view === "settings" && (
         <>
           <SettingsView api={api} data={settingsData} loading={settingsLoading} weighing={weighing} error={settingsError} edits={settingsEdits} setEdits={setSettingsEdits} saving={settingsSave.saving} saveError={settingsSave.error} onSaving={settingsSaving} onSaveFailed={settingsSaveFailed} onRetry={() => void loadSettings()} onSaved={settingsSaved} />
@@ -1222,8 +1230,8 @@ function Home({ userId, email }: { userId: string; email: string }) {
         </section>
       )}
 
-      {view === "home" && mealMessage && <div className="error message-close">{mealMessage}</div>}
-      {mealView ? status && <div className="status" role="status">{status}</div> : (
+      {(view === "home" || view === "coach") && mealMessage && <div className="error message-close">{mealMessage}</div>}
+      {hasComposer ? status && <div className="status" role="status">{status}</div> : (
         <div className="page-messages">
           {mealMessage && <div className="status message-close" ref={makeRoom}>{mealMessage}</div>}
           {/* Settings already shows its own save error. */}
@@ -1267,16 +1275,18 @@ function Home({ userId, email }: { userId: string; email: string }) {
           </div>
         </form>
       )}
-      <nav className="tab-bar" aria-label="Main">
-        <div>
-          {tabs.map(({ view: tab, label, Icon }) => (
-            <button type="button" key={tab} aria-current={viewTabs[view] === tab ? "page" : undefined} onClick={() => openView(tab)}>
-              <Icon />
-              {label}
-            </button>
-          ))}
-        </div>
-      </nav>
+      {view !== "coach" && (
+        <nav className="tab-bar" aria-label="Main">
+          <div>
+            {tabs.map(({ view: tab, label, Icon }) => (
+              <button type="button" key={tab} aria-current={viewTabs[view] === tab ? "page" : undefined} onClick={() => openView(tab)}>
+                <Icon />
+                {label}
+              </button>
+            ))}
+          </div>
+        </nav>
+      )}
       <input ref={fileInput} className="hidden-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={choosePhoto} />
       <dialog
         ref={photoDialogRef}
