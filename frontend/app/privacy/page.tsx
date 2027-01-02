@@ -45,7 +45,7 @@ export default function PrivacyPage() {
         <section className="view-section">
           <h2>Services that get data</h2>
           <h3>Google Gemini (AI)</h3>
-          <p>To guess the foods in a meal, we send your meal photo, the text you typed and your current food list.</p>
+          <p>To guess the foods in a meal, we send your meal photo, the text you typed or spoke, and your current food list.</p>
           <p>To make a meal plan, we send your daily calorie, protein, carbs and fat targets, your budget, your meal slots, the names of your foods with likes and dislikes, and the dishes and foods you locked.</p>
           <p>When you chat with the coach, we send your message and the saved chat messages. To answer, the AI can also get:</p>
           <ul>
@@ -55,7 +55,7 @@ export default function PrivacyPage() {
             <li>Your weigh-ins for the last 7 or 30 days, with the times.</li>
             <li>Your newest saved meal plan: the meals, prices, budget, daily targets, settings of the plan and when you saved it.</li>
           </ul>
-          <p>For the coach, we do not attach your photos, email, name, sex, age or height. Google still gets them if you type them in the chat. The coach can send your saved meals, weight, goal and meal plan to Google even if you do not type them. If you do not want this, do not use the coach.</p>
+          <p>For the coach, we do not attach your photos, email, name, sex, age or height. Google still gets them if you type or say them in the chat. The coach can send your saved meals, weight, goal and meal plan to Google even if you do not type or say them. If you do not want this, do not use the coach.</p>
           <h3>Tavily (web search)</h3>
           <p>The AI can look up a branded or packaged food. Tavily then gets the search words the AI writes. These are usually the brand and product name, but they could include words from your text.</p>
           <p>For meal plans, we also search for general market prices. Those searches have none of your data.</p>
@@ -63,6 +63,9 @@ export default function PrivacyPage() {
           <p>It gets the words typed in food search, and ingredient names for meal plans.</p>
           <h3>Google login and email</h3>
           <p>If you log in with Google, Google knows that you use LeanPlate. Emails to confirm your account or set a new password are sent through Gmail, so Google gets your email address and those emails.</p>
+          <h3>Voice typing</h3>
+          <p>When you tap the mic, your browser turns your speech into text. The browser may send the audio to its maker, such as Google or Apple. We do not control what they do with it. LeanPlate does not get or save the audio.</p>
+          <p>The words go in the message box. When you send them, we handle them like typed text. If you do not want this, type instead.</p>
           <h3>Companies that run the app</h3>
           <p>Vercel runs the screens. Render runs the server. Supabase runs the login, and keeps the database and photos. Supabase also keeps a login log with your email, internet (IP) address and the time.</p>
           <p>The server log at Render gets a line for each request. It can include an internet (IP) address and the words typed in food search. The log also gets the web search words. When something goes wrong, it can also get food names, dish names and error details. Our code does not set how long Render keeps this log.</p>

@@ -13,7 +13,8 @@
   --text-12: rgb(241 245 249 / 12%);
   --danger: #ff5449;
   --tab-bar: calc(67px + env(safe-area-inset-bottom));
-  --composer: calc(var(--tab-bar) + 74px);
+  --mic-note: 0px;
+  --composer: calc(var(--tab-bar) + 74px + var(--mic-note));
 }
 
 * { box-sizing: border-box; }
@@ -290,8 +291,9 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .composer-controls {
   min-height: 44px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0 8px;
   padding-left: 8px;
 }
 .bottom-input-bar input {
@@ -372,6 +374,12 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* Voice typing. The note is a row above the input, up to two lines. Empty, it takes no space. */
+.bottom-input-bar .composer-controls > .mic-button { background: transparent; color: var(--on-surface); }
+.bottom-input-bar .composer-controls > .mic-button--on { background: var(--primary); color: var(--on-primary); }
+.mic-note { flex: 0 0 100%; order: -1; }
+.mic-note:not(:empty) { padding-bottom: 4px; }
+:root:has(.mic-note:not(:empty)) { --mic-note: 44px; }
 .grams-hint { padding-left: 8px; color: var(--primary); }
 .hidden-input { display: none; }
 
@@ -488,7 +496,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .meal-photo img { width: 100%; height: 100%; display: block; object-fit: cover; }
 
 /* Coach. There is no tab bar, so the composer is at the bottom, with a note below it. */
-:root:has(.coach-bar) { --composer: calc(102px + env(safe-area-inset-bottom)); }
+:root:has(.coach-bar) { --composer: calc(102px + var(--mic-note) + env(safe-area-inset-bottom)); }
 .app-shell:has(.coach-bar ~ .error) { padding-bottom: calc(var(--composer) + 120px); }
 html:has(.coach-bar ~ .error) { scroll-padding-bottom: calc(var(--composer) + 112px); }
 .coach-start { display: flex; flex-direction: column; gap: 8px; margin: auto 0; }

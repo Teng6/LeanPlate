@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import MicButton from "./MicButton";
 import { Api, ArrowUpIcon, PageHeader, errorText } from "./shared";
 
 const questions = ["How am I doing today?", "What can I eat to get more protein?", "How much did I spend on food this week?"];
@@ -144,6 +145,7 @@ export default function CoachView({ coach, onBack }: { coach: ReturnType<typeof 
               enterKeyHint="send"
               disabled={limited}
             />
+            <MicButton setText={setText} maxLength={1000} disabled={limited} />
             <button type="submit" aria-label="Send message" disabled={waiting || limited || !text.trim()}>
               <ArrowUpIcon />
             </button>

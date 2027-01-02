@@ -8,6 +8,7 @@ import { authReady, cleanAddress, linkAdvice, linkResult, supabase } from "./aut
 import CoachView, { useCoach } from "./CoachView";
 import FoodsView, { useThumbs } from "./FoodsView";
 import LoginView, { AccountSection, LoginPage, NewPasswordView } from "./LoginView";
+import MicButton from "./MicButton";
 import { PlanView, SavedPlanView, SavedPlansView, usePlan } from "./PlanView";
 import ProgressView from "./ProgressView";
 import SettingsView, { Form as SettingsForm } from "./SettingsView";
@@ -1269,6 +1270,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
               spellCheck={false}
               enterKeyHint="send"
             />
+            <MicButton setText={setText} disabled={addSearchOpen} />
             <button type="submit" aria-label="Send meal message" disabled={busy || gramsDirty || (!text.trim() && !photo && !foods.length)}>
               <ArrowUpIcon />
             </button>

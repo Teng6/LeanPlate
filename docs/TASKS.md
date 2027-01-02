@@ -52,5 +52,6 @@ Plan: `docs/superpowers/specs/2027-01-01-accounts-design.md`. Live since 2027-01
 - [x] Privacy page: saved chats, and meals, weight and targets sent to Google
 - [x] Screen
 
-## Later
-- Voice input
+## I. Voice typing
+- [x] Mic button in the meal chat and the coach chat
+- [x] Privacy page: the browser may send the audio to its maker
