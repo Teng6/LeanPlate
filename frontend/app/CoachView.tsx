@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import MicButton from "./MicButton";
+import Composer from "./Composer";
 import { Api, ArrowUpIcon, PageHeader, errorText } from "./shared";
 
 const questions = ["How am I doing today?", "What can I eat to get more protein?", "How much did I spend on food this week?"];
@@ -102,7 +102,12 @@ export default function CoachView({ coach, onBack }: { coach: ReturnType<typeof 
               {message.text}
             </p>
           ))}
-          {waiting && <p className="message message--coach coach-thinking" role="status">Coach is thinking…</p>}
+          {waiting && (
+            <p className="message message--coach coach-thinking" role="status">
+              <span className="sr-only">Coach is thinking…</span>
+              <i /><i /><i />
+            </p>
+          )}
           {error && (
             <div className="analysis-error" role="alert">
               <span>{error}</span>
@@ -126,31 +131,20 @@ export default function CoachView({ coach, onBack }: { coach: ReturnType<typeof 
         </section>
       )}
       <div className="coach-bar">
-        <form
-          className="bottom-input-bar"
-          onSubmit={(event) => {
-            event.preventDefault();
+        <Composer
+          id="coach-input"
+          label="Ask the coach"
+          placeholder="Ask the coach"
+          maxLength={1000}
+          text={text}
+          setText={setText}
+          disabled={limited}
+          canSend={!waiting && !limited && Boolean(text.trim())}
+          sendLabel="Send message"
+          onSend={() => {
             if (send(text.trim())) setText("");
           }}
-        >
-          <div className="composer-controls">
-            <label className="sr-only" htmlFor="coach-input">Ask the coach</label>
-            <input
-              id="coach-input"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder="Ask the coach"
-              maxLength={1000}
-              autoComplete="off"
-              enterKeyHint="send"
-              disabled={limited}
-            />
-            <MicButton setText={setText} maxLength={1000} disabled={limited} />
-            <button type="submit" aria-label="Send message" disabled={waiting || limited || !text.trim()}>
-              <ArrowUpIcon />
-            </button>
-          </div>
-        </form>
+        />
         <p>The coach can be wrong. Check important things.</p>
       </div>
     </>

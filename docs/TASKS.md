@@ -55,3 +55,7 @@ Plan: `docs/superpowers/specs/2027-01-01-accounts-design.md`. Live since 2027-01
 ## I. Voice typing
 - [x] Mic button in the meal chat and the coach chat
 - [x] Privacy page: the browser may send the audio to its maker
+
+## J. New chat design
+- [x] Two-row chat box in the meal chat and the coach chat
+- [x] Loading screens: meal check and coach reply

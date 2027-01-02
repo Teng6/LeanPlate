@@ -50,6 +50,7 @@ export default function MicButton({ setText, maxLength, disabled = false }: {
   const [listening, setListening] = useState(false);
   const [note, setNote] = useState("");
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const stopRef = useRef<HTMLButtonElement>(null);
   const recognitionRef = useRef<Recognition | null>(null);
 
   // Stops on send, on leaving the screen, and when the box gets disabled.
@@ -67,11 +68,17 @@ export default function MicButton({ setText, maxLength, disabled = false }: {
     };
   }, [supported, disabled]);
 
+  const ended = () => {
+    // The Stop button goes away, so its focus goes to the mic button.
+    if (stopRef.current && stopRef.current === document.activeElement) buttonRef.current?.focus();
+    setListening(false);
+  };
+
   const toggle = () => {
     if (listening) {
       // Not dropped, so the last words still come in.
       recognitionRef.current?.stop();
-      setListening(false);
+      ended();
       return;
     }
     drop(recognitionRef);
@@ -99,7 +106,7 @@ export default function MicButton({ setText, maxLength, disabled = false }: {
       };
       recognition.onend = () => {
         recognitionRef.current = null;
-        setListening(false);
+        ended();
       };
       recognition.start();
     } catch {
@@ -111,16 +118,24 @@ export default function MicButton({ setText, maxLength, disabled = false }: {
   if (!supported) return null;
   return (
     <>
-      <p className="mic-note" role="status">{listening ? "Listening... tap to stop" : note}</p>
+      <div className={listening || note ? "mic-row" : "sr-only"}>
+        {listening && <span className="pulse-dot" aria-hidden="true" />}
+        <span className={listening ? "accent" : undefined} role="status">{listening ? "Listening…" : note}</span>
+        {listening && (
+          <button type="button" ref={stopRef} onClick={toggle}>
+            <StopIcon />Stop
+          </button>
+        )}
+      </div>
       <button
-        className={listening ? "mic-button mic-button--on" : "mic-button"}
+        className={listening ? "composer-button mic-button--on" : "composer-button"}
         type="button"
         ref={buttonRef}
         onClick={toggle}
         disabled={disabled}
         aria-label={listening ? "Stop voice typing" : "Start voice typing"}
       >
-        {listening ? <StopIcon /> : <MicIcon />}
+        <MicIcon />
       </button>
     </>
   );

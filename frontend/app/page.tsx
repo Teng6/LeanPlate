@@ -3,27 +3,18 @@
 import Image from "next/image";
 import Link from "next/link";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
-import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { authReady, cleanAddress, linkAdvice, linkResult, supabase } from "./auth";
 import CoachView, { useCoach } from "./CoachView";
+import Composer from "./Composer";
 import FoodsView, { useThumbs } from "./FoodsView";
 import LoginView, { AccountSection, LoginPage, NewPasswordView } from "./LoginView";
-import MicButton from "./MicButton";
 import { PlanView, SavedPlanView, SavedPlansView, usePlan } from "./PlanView";
 import ProgressView from "./ProgressView";
 import SettingsView, { Form as SettingsForm } from "./SettingsView";
 import {
-  ArrowUpIcon, BackButton, CalendarIcon, CloseIcon, FoodResult, GoalsNotice, Macros, SearchBox, SearchIcon, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, newId, number, parseAmount, priceError, slotName,
+  BackButton, CalendarIcon, CameraIcon, CloseIcon, FoodResult, GoalsNotice, Macros, SearchBox, SearchIcon, SettingsData, SwapIcon, Totals, errorText, format, formatCalories, gramsError, mealSlots, newId, number, parseAmount, priceError, slotName,
 } from "./shared";
-
-function CameraIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M8.5 5.5 10 3h4l1.5 2.5H18a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3h2.5Z" />
-      <circle cx="12" cy="12.5" r="3.5" />
-    </svg>
-  );
-}
 
 function SparkIcon() {
   return (
@@ -613,9 +604,9 @@ function Home({ userId, email }: { userId: string; email: string }) {
     }
   };
 
-  const send = (event: FormEvent) => {
-    event.preventDefault();
-    if ((!text.trim() && !photo && !foods.length) || busy || gramsDirty) return;
+  const canSend = Boolean(text.trim() || photo || foods.length) && !busy && !gramsDirty;
+
+  const send = () => {
     const sentPhotoUrl = photo ? URL.createObjectURL(photo) : "";
     if (sentPhotoUrl) messagePhotoUrlsRef.current.push(sentPhotoUrl);
     const payload: MealPayload = {
@@ -915,7 +906,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
           </section>
           {(foods.length > 0 || analyzing) && (
             <button className="resume" type="button" onClick={() => openView("chat")}>
-              <strong>{analyzing ? "Checking your plate..." : "Your meal is not saved yet"}</strong>
+              <strong>{analyzing ? "Checking your meal…" : "Your meal is not saved yet"}</strong>
               <span>Open</span>
             </button>
           )}
@@ -930,7 +921,7 @@ function Home({ userId, email }: { userId: string; email: string }) {
       {view === "chat" && (
         <header className="page-header page-header--sub">
           <BackButton label="Back" onClick={goBack} />
-          <h1>{foods.length > 0 && !analyzing ? "Meal result" : "Meal chat"}</h1>
+          <h1>{foods.length > 0 || analyzing ? "Meal result" : "Meal chat"}</h1>
         </header>
       )}
 
@@ -1016,30 +1007,35 @@ function Home({ userId, email }: { userId: string; email: string }) {
             const photoBelow = Boolean(message.photoUrl) && message.photoUrl === resultPhotoUrl && foods.length > 0 && !analyzing;
             if (photoBelow && !message.text) return null;
             return (
-            <article className="message" key={message.id}>
+            <article className="sent-meal" key={message.id}>
               {message.photoUrl && !photoBelow && (
                 <Image
                   className="message-photo"
                   src={message.photoUrl}
                   alt={message.photoName ? `My uploaded meal photo: ${message.photoName}` : "My uploaded meal photo"}
-                  width={320}
-                  height={180}
+                  width={192}
+                  height={128}
                   unoptimized
                 />
               )}
-              {message.text && <span>{message.text}</span>}
+              {message.text && <p className="message message--user">{message.text}</p>}
             </article>
             );
           })}
           {analyzing && (
-            <div className="meal-loading" role="status" aria-label="Meal analysis in progress">
-              <span>Checking your plate...</span>
-              <div className="meal-loading-card" aria-hidden="true">
-                <div className="meal-loading-total" />
-                <div className="meal-loading-bar" />
-                <div className="meal-loading-row"><i /><i /><i /></div>
-                <div className="meal-loading-row"><i /><i /><i /></div>
+            <div className="meal-card meal-loading">
+              <div className="meal-loading-heading">
+                <span className="pulse-dot" aria-hidden="true" />
+                <strong role="status">Checking your meal…</strong>
+                <i aria-hidden="true" />
               </div>
+              <div className="macros macros--tiles" aria-hidden="true">
+                <span><i /><i /></span>
+                <span><i /><i /></span>
+                <span><i /><i /></span>
+              </div>
+              <div className="meal-loading-row" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+              <div className="meal-loading-row" aria-hidden="true"><i /><i /><i /><i /><i /></div>
             </div>
           )}
           {analysisError && retryPayload && (
@@ -1246,36 +1242,26 @@ function Home({ userId, email }: { userId: string; email: string }) {
         </div>
       )}
       {mealView && (
-        <form className="bottom-input-bar" onSubmit={send}>
-          {photo && photoUrl && (
-            <div className="composer-photo">
-              <Image src={photoUrl} alt={`Selected meal photo: ${photoName}`} width={56} height={56} unoptimized />
-              <button type="button" onClick={removeSelectedPhoto} aria-label="Remove selected photo">
-                <CloseIcon />
-              </button>
-            </div>
-          )}
-          {gramsDirty && <p className="grams-hint" role="status">Tap Change grams first</p>}
-          <div className="composer-controls">
-            <label className="sr-only" htmlFor="chat-meal-input">Describe your meal</label>
-            <input
-              id="chat-meal-input"
-              name="meal-message"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder="e.g. 1 cup sinangag, chicken adobo..."
-              aria-label="Meal text"
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="send"
-            />
-            <MicButton setText={setText} disabled={addSearchOpen} />
-            <button type="submit" aria-label="Send meal message" disabled={busy || gramsDirty || (!text.trim() && !photo && !foods.length)}>
-              <ArrowUpIcon />
-            </button>
-          </div>
-        </form>
+        <Composer
+          id="chat-meal-input"
+          name="meal-message"
+          label="Describe your meal"
+          aria-label="Meal text"
+          placeholder="Type your meal…"
+          autoCorrect="off"
+          spellCheck={false}
+          text={text}
+          setText={setText}
+          readOnly={analyzing}
+          micDisabled={addSearchOpen}
+          hint={gramsDirty ? "Tap Change grams first" : ""}
+          canSend={canSend}
+          sendLabel="Send meal message"
+          onSend={send}
+          onPhoto={uploadPhoto}
+          photo={photo && photoUrl ? { url: photoUrl, name: photoName } : null}
+          onRemovePhoto={removeSelectedPhoto}
+        />
       )}
       {view !== "coach" && (
         <nav className="tab-bar" aria-label="Main">
